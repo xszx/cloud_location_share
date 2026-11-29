@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>进入查找设备</title>
+<style>
+  :root{color-scheme:dark;--bg:#101419;--panel:#191f27;--line:#303a46;--fg:#e6edf3;--dim:#9aa7b4;--accent:#3988f5;--error:#ff9d93}
+  *{box-sizing:border-box}
+  body{min-height:100vh;margin:0;display:grid;place-items:center;padding:20px;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}
+  main{width:min(380px,100%);padding:24px;background:var(--panel);border:1px solid var(--line);border-radius:8px}
+  h1{margin:0 0 18px;font-size:20px;font-weight:600}
+  label{display:block;margin-bottom:6px;color:var(--dim);font-size:13px}
+  input,button{width:100%;min-height:42px;border:1px solid var(--line);border-radius:6px;font:inherit}
+  input{padding:8px 10px;background:#0d1117;color:var(--fg)}
+  button{margin-top:12px;background:var(--accent);border-color:var(--accent);color:#fff;cursor:pointer}
+  button:disabled{opacity:.6;cursor:wait}
+  #message{min-height:22px;margin:8px 0 0;color:var(--error);font-size:13px}
+</style>
+</head>
+<body>
+<main>
+  <h1>查找设备</h1>
+  <form id="entryForm">
+    <label for="password">入口密码</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+    <button id="submit" type="submit">进入</button>
+    <p id="message" role="alert"></p>
+  </form>
+</main>
+<script>
+const form = document.getElementById('entryForm');
+const password = document.getElementById('password');
+const button = document.getElementById('submit');
+const message = document.getElementById('message');
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  button.disabled = true;
+  message.textContent = '';
+  try {
+    const response = await fetch('/api/entry/unlock', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({password:password.value})
+    });
+    const result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.msg || '验证失败');
+    location.assign(result.data.redirect || '/console');
+  } catch (error) {
+    message.textContent = error.message || '验证失败';
+    password.select();
+  } finally {
+    button.disabled = false;
+  }
+});
+</script>
+</body>
+</html>

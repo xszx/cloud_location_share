@@ -1,0 +1,2233 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>vivo 查找设备 · 本地复刻</title>
+<link rel="stylesheet" href="vendor/leaflet.css">
+<style>
+  :root{
+    --bg:#0f1216; --panel:#161b22; --panel2:#1c232c; --line:#2a3340;
+    --fg:#e6edf3; --dim:#8b98a5; --accent:#3d8bfd; --accent2:#2ea043;
+    --danger:#f85149; --warn:#d29922;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{
+    font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;
+    background:var(--bg); color:var(--fg); display:flex; flex-direction:column;
+  }
+  header{
+    display:flex; align-items:center; gap:14px; padding:10px 16px;
+    background:var(--panel); border-bottom:1px solid var(--line); flex:0 0 auto;
+  }
+  header .logo{font-weight:600; letter-spacing:.3px}
+  header .logo span{color:var(--accent)}
+  .chip{
+    font-size:12px; padding:2px 8px; border-radius:10px;
+    background:var(--panel2); border:1px solid var(--line); color:var(--dim);
+  }
+  .chip.ok{color:#7ee787; border-color:#2a4a33; background:#12261a}
+  .chip.bad{color:#ffa198; border-color:#5a2b28; background:#2a1514}
+  .grow{flex:1 1 auto}
+  button{
+    font:inherit; cursor:pointer; color:var(--fg); background:var(--panel2);
+    border:1px solid var(--line); border-radius:6px; padding:6px 12px;
+    transition:.15s background,.15s border-color;
+  }
+  button:hover{background:#232c37; border-color:#3a4757}
+  button.primary{background:var(--accent); border-color:var(--accent); color:#fff}
+  button.primary:hover{background:#4d95ff}
+  button.ghost{background:transparent}
+  button.danger{color:#ffb3ae; border-color:#5a2b28}
+  button:disabled{opacity:.45; cursor:not-allowed}
+  main{flex:1 1 auto; display:flex; min-height:0}
+  aside{
+    width:316px; flex:0 0 auto; background:var(--panel); border-right:1px solid var(--line);
+    display:flex; flex-direction:column; min-height:0;
+  }
+  .aside-head{padding:10px 12px; border-bottom:1px solid var(--line); display:flex; gap:8px; align-items:center}
+  .aside-head strong{font-size:13px; font-weight:600; color:var(--dim)}
+  .sidetabs{display:flex; gap:6px; padding:8px 10px; border-bottom:1px solid var(--line)}
+  .sidetabs .stab{
+    flex:1 1 0; padding:6px 8px; font-size:12px; background:transparent;
+    border:1px solid transparent; color:var(--dim); border-radius:6px;
+  }
+  .sidetabs .stab.active{color:var(--fg); background:var(--panel2); border-color:var(--line)}
+  .devlist{overflow:auto; flex:1 1 auto; padding:8px}
+  .member .avatar{
+    width:26px; height:26px; border-radius:50%; flex:0 0 auto; background:#2b3441;
+    display:flex; align-items:center; justify-content:center; font-size:12px; color:var(--dim);
+    overflow:hidden;
+  }
+  .member .avatar img{width:100%; height:100%; object-fit:cover}
+  .member.off .name{color:var(--dim)}
+  .tag{
+    font-size:10px; padding:1px 5px; border-radius:4px; border:1px solid var(--line);
+    color:var(--dim); margin-left:4px;
+  }
+  .tag.self{border-color:#2a4a33; color:#7ee2a8}
+  .tag.out{border-color:#4a3a2a; color:#d8b072}
+  .ev{padding:6px 8px; border-bottom:1px solid #202833; font-size:12px}
+  .ev .t{color:var(--dim)}
+  .dev{
+    padding:10px; border:1px solid var(--line); border-radius:8px; margin-bottom:8px;
+    background:var(--panel2); cursor:pointer; transition:.15s;
+  }
+  .dev:hover{border-color:#3a4757}
+  .dev.active{border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) inset}
+  .dev .row1{display:flex; align-items:center; gap:6px}
+  .dev .name{font-weight:600}
+  .dev .model{font-size:12px; color:var(--dim)}
+  .dot{width:8px; height:8px; border-radius:50%; background:#555; flex:0 0 auto}
+  .dot.on{background:var(--accent2)}
+  .dot.off{background:#6e7681}
+  .dot.wait{background:var(--warn)}
+  .dev .desc{font-size:12px; color:var(--dim); margin-top:4px; word-break:break-all}
+  .badge{
+    font-size:10px; padding:1px 5px; border-radius:4px; border:1px solid var(--line);
+    color:var(--dim); margin-left:6px;
+  }
+  .section{
+    flex:1 1 auto; overflow:auto; padding:0;
+    display:flex; flex-direction:column; min-height:0;
+  }
+  #map{flex:0 0 clamp(320px,48vh,640px); height:clamp(320px,48vh,640px); min-height:320px}
+  .toolbar{
+    display:flex; flex-wrap:wrap; gap:8px; padding:10px 14px;
+    background:var(--panel); border-bottom:1px solid var(--line);
+  }
+  .panels{display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:12px; padding:12px 14px}
+  .card{background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px}
+  .card h3{margin:0 0 8px; font-size:13px; color:var(--dim); font-weight:600}
+  .kv{display:grid; grid-template-columns:96px 1fr; gap:4px 8px; font-size:13px}
+  .kv dt{color:var(--dim)}
+  .kv dd{margin:0; word-break:break-all}
+  .cmds{display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:8px}
+  .cmds button{justify-content:center; padding:9px 6px; font-size:13px}
+  .remind-row{display:flex; align-items:center; justify-content:space-between; gap:8px}
+  .switch{display:flex; align-items:center; gap:7px; font-size:13px; color:var(--fg); cursor:pointer}
+  .switch input{width:auto; margin:0}
+  .log{
+    font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;
+    background:#0b0e12; border:1px solid var(--line); border-radius:8px;
+    padding:8px; max-height:220px; overflow:auto; white-space:pre-wrap; color:#9fb0c0;
+  }
+  .hist{max-height:280px; overflow:auto; font-size:12px}
+  .hist .h{
+    padding:6px 8px; border-bottom:1px solid #202833; cursor:pointer; display:flex; gap:8px;
+  }
+  .hist .h:hover{background:#1b232c}
+  .hist .t{color:var(--dim); flex:0 0 auto}
+  .modal{
+    position:fixed; inset:0; background:rgba(0,0,0,.55); display:none;
+    align-items:center; justify-content:center; z-index:9999;
+  }
+  .modal.show{display:flex}
+  .modal .box{
+    width:min(520px,92vw); background:var(--panel); border:1px solid var(--line);
+    border-radius:12px; padding:18px; max-height:88vh; overflow:auto;
+  }
+  .modal h2{margin:0 0 6px; font-size:16px}
+  .modal p.tip{margin:0 0 12px; color:var(--dim); font-size:13px}
+  .modal label{display:block; font-size:12px; color:var(--dim); margin:10px 0 4px}
+  input,textarea,select{
+    width:100%; font:inherit; color:var(--fg); background:#0d1117;
+    border:1px solid var(--line); border-radius:6px; padding:7px 9px;
+  }
+  textarea{min-height:96px; resize:vertical; font-family:ui-monospace,Consolas,monospace; font-size:12px}
+  .modal .btns{display:flex; gap:8px; justify-content:flex-end; margin-top:14px}
+  .banner{
+    padding:9px 14px; background:#2a1514; color:#ffb3ae; border-bottom:1px solid #5a2b28;
+    font-size:13px; display:none;
+  }
+  .banner.show{display:block}
+  .toast{
+    position:fixed; left:50%; bottom:32px; transform:translateX(-50%);
+    background:#1f2733; border:1px solid var(--line); color:var(--fg);
+    padding:9px 16px; border-radius:8px; font-size:13px; z-index:10000;
+    opacity:0; pointer-events:none; transition:.2s;
+  }
+  .toast.show{opacity:1}
+  .toast.err{border-color:#5a2b28; color:#ffb3ae}
+  .mini{font-size:11px; color:var(--dim)}
+  code{background:#0d1117; padding:1px 5px; border-radius:4px; font-size:12px}
+  .tabs{display:flex; gap:6px; margin:12px 0 4px; border-bottom:1px solid var(--line); padding-bottom:8px}
+  .tabs .tab{background:transparent; border-color:transparent; color:var(--dim); padding:5px 10px}
+  .tabs .tab.active{color:var(--fg); background:var(--panel2); border-color:var(--line)}
+  .tabpane{padding-top:6px}
+  .dx{margin-top:12px; border:1px solid var(--line); border-radius:10px; padding:10px; background:#0d1117}
+  .dx-head{display:flex; align-items:center; justify-content:space-between; margin-bottom:8px}
+  #dxCaptcha{min-height:180px; display:flex; align-items:center; justify-content:center; overflow:hidden}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">vivo <span>查找设备</span> · 本地复刻</div>
+  <span id="sessionChip" class="chip">未登录</span>
+  <span id="devChip" class="chip">未选择设备</span>
+  <div class="grow"></div>
+  <button id="btnLogin" class="primary">登录</button>
+  <button id="btnImport" class="ghost">粘贴 Cookie</button>
+  <button id="btnLogout" class="ghost danger">清除会话</button>
+</header>
+
+<div id="banner" class="banner"></div>
+
+<main>
+  <aside>
+    <div class="aside-head">
+      <strong id="asideTitle">我的设备</strong>
+      <div class="grow"></div>
+      <button id="btnRefreshDevices" class="ghost" style="padding:4px 9px">刷新</button>
+    </div>
+    <div class="sidetabs">
+      <button class="stab active" data-side="devices">设备</button>
+      <button class="stab" data-side="family">家庭成员</button>
+    </div>
+    <div id="devlist" class="devlist"></div>
+  </aside>
+
+  <div class="section">
+    <div class="toolbar">
+      <button id="btnLocate" class="primary">立即定位</button>
+      <button id="btnTrack">轨迹</button>
+      <button id="btnHistory">历史位置</button>
+      <button id="btnExtro" class="ghost">能力探测</button>
+      <div class="grow"></div>
+      <select id="coordMode" style="width:auto" title="坐标系">
+        <option value="gcj">火星坐标（高德底图）</option>
+        <option value="raw">原始（百度坐标）</option>
+      </select>
+    </div>
+
+    <div id="map"></div>
+
+    <div class="panels">
+      <!-- 设备面板：只在「设备」标签页显示 -->
+      <div class="card" data-pane="devices"> 
+        <h3>定位状态 <button id="btnStatus" class="ghost" style="float:right;padding:2px 8px;font-size:12px">刷新状态</button></h3>
+        <dl class="kv" id="locinfo">
+          <dt>状态</dt><dd id="li-status">—</dd>
+          <dt>坐标</dt><dd id="li-pos">—</dd>
+          <dt>地址</dt><dd id="li-desc">—</dd>
+          <dt>时间</dt><dd id="li-time">—</dd>
+          <dt>电量</dt><dd id="li-batt">—</dd>
+          <dt>信号</dt><dd id="li-signal">—</dd>
+        </dl>
+        <div class="btns" style="display:flex; gap:8px; margin-top:10px">
+          <button id="btnDevShare" class="ghost">分享位置</button>
+        </div>
+      </div>
+
+      <div class="card" data-pane="devices">
+        <h3>远程指令</h3>
+        <div class="cmds">
+          <button data-cmd="2">响铃</button>
+          <button data-cmd="16" class="ghost">停止响铃（穿戴）</button>
+          <button data-cmd="4">锁定屏幕</button>
+          <button data-cmd="5">数据备份</button>
+          <button data-cmd="6">清除数据</button>
+          <button data-cmd="9">关闭丢失模式</button>
+          <button data-cmd="close" class="danger">关机</button>
+          <button data-cmd="cancelClear" class="ghost">撤销清除</button>
+          <button data-cmd="removeWearable" class="ghost danger">移除穿戴设备</button>
+          <button data-cmd="pictures" class="ghost">远程拍照</button>
+          <button data-cmd="commands" class="ghost">指令记录</button>
+        </div>
+        <div class="mini" style="margin-top:8px">
+          指令会先做风险预检（<code>/findphone/operate onlyCheckRisk</code>），返回 403 时自动弹出二次验证。
+          穿戴/家庭共享设备会自动切到 <code>/iot/*</code> 或 <code>/family/*</code> 分支。
+        </div>
+      </div>
+
+      <div class="card" data-pane="devices">
+        <h3>上线提醒（在线通知）</h3>
+        <div class="remind-row">
+          <label class="switch">
+            <input type="checkbox" id="remindOn">
+            <span>设备上线时通知我</span>
+          </label>
+          <span id="remindState" class="mini">未开启</span>
+        </div>
+        <div id="remindInfo" class="mini" style="margin-top:6px">联系人：—</div>
+        <input id="remindContact" placeholder="通知手机号 / 邮箱" style="margin-top:8px">
+        <div class="btns" style="display:flex; gap:8px; margin-top:8px">
+          <button id="btnRemindSave" class="ghost">保存联系人</button>
+          <button id="btnRemindRefresh" class="ghost">刷新状态</button>
+        </div>
+      </div>
+
+      <div class="card" data-pane="devices">
+        <h3>历史位置</h3>
+        <div id="hist" class="hist"><div class="mini">尚未加载</div></div>
+      </div>
+
+      <!-- 家庭成员面板：只在「家庭成员」标签页显示 -->
+      <div class="card" id="famCard" data-pane="family">
+        <h3>家庭成员 <span id="famRoleChip" class="mini"></span>
+          <button id="btnFamRefresh" class="ghost" style="float:right;padding:2px 8px;font-size:12px">刷新位置</button>
+        </h3>
+        <div id="famInfo" class="mini">在左侧切到「家庭成员」并点选一位家人。</div>
+        <div id="famActions" class="btns" style="display:none; gap:8px; margin-top:10px; flex-wrap:wrap">
+          <button id="btnFamLocate" class="primary">查看位置</button>
+          <button id="btnFamTrack" class="ghost">轨迹</button>
+          <button id="btnFamEvents" class="ghost">位置提醒记录</button>
+          <button id="btnFamShare" class="ghost">分享位置</button>
+          <button id="btnFamRemove" class="ghost danger">移除共享</button>
+        </div>
+        <div id="famEvents" class="hist" style="margin-top:8px"></div>
+      </div>
+
+      <div class="card" data-pane="always">
+        <h3>请求日志</h3>
+        <div id="log" class="log"></div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<!-- 登录弹窗 -->
+<div class="modal" id="modalLogin">
+  <div class="box" style="width:min(620px,94vw)">
+    <h2>登录 vivo 账号</h2>
+    <p class="tip">
+      走官方 passport：<code>/v3s2/web/login/login</code>（密码）或 <code>/v5/smsLogin/p1|p2</code>（短信）。
+      请求体用 AES+RSA 加密（<code>encData/encKey/encVer</code>），已在本机复现。
+      风控命中时 passport 返回 <code>10110</code>，需要先过顶象滑块拿到 <code>ticket</code> 再重试。
+    </p>
+
+    <div class="tabs" id="loginTabs">
+      <button data-tab="pwd" class="tab active">账号密码</button>
+      <button data-tab="sms" class="tab">短信验证码</button>
+      <button data-tab="browser" class="tab" hidden>浏览器登录</button>
+    </div>
+
+    <!-- 密码登录 -->
+    <div class="tabpane" id="panePwd">
+      <label>账号（手机号 / 邮箱）</label>
+      <input id="pwdAccount" autocomplete="username" placeholder="13800138000">
+      <label>密码</label>
+      <input id="pwdPassword" type="password" autocomplete="current-password" placeholder="登录密码">
+      <div class="btns">
+        <button id="btnPwdLogin" class="primary">登录</button>
+      </div>
+    </div>
+
+    <!-- 短信登录 -->
+    <div class="tabpane" id="paneSms" hidden>
+      <label>手机号</label>
+      <input id="smsPhone" autocomplete="tel" placeholder="13800138000">
+      <label>验证码</label>
+      <div style="display:flex; gap:8px">
+        <input id="smsCode" autocomplete="one-time-code" placeholder="6 位验证码">
+        <button id="btnSmsSend" class="ghost" style="flex:0 0 auto">发送验证码</button>
+      </div>
+      <div class="btns">
+        <button id="btnSmsLogin" class="primary">登录</button>
+      </div>
+    </div>
+
+    <!-- 浏览器登录 -->
+    <div class="tabpane" id="paneBrowser" hidden>
+      <p class="tip">
+        用本机 Chrome 打开官方授权页，手动完成登录（密码 / 短信 / 扫码均可），
+        脚本检测到会话 Cookie 后自动导出。
+      </p>
+      <div id="loginState" class="log" style="max-height:130px">等待启动…</div>
+      <div class="btns">
+        <button id="btnLoginStart" class="primary">打开浏览器登录</button>
+      </div>
+    </div>
+
+    <!-- 顶象滑块 -->
+    <div id="dxBox" class="dx" hidden>
+      <div class="dx-head">
+        <b>需要人机验证</b>
+        <span class="mini" id="dxScene"></span>
+      </div>
+      <div id="dxCaptcha"></div>
+      <div class="btns">
+        <button class="ghost" id="btnDxCancel">取消</button>
+      </div>
+    </div>
+
+    <div id="loginMsg" class="log" style="max-height:120px; margin-top:10px" hidden></div>
+
+    <div class="btns">
+      <button class="ghost" data-close="modalLogin">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 粘贴 Cookie -->
+<div class="modal" id="modalImport">
+  <div class="box">
+    <h2>手动导入 Cookie</h2>
+    <p class="tip">
+      在已登录 <code>find.vivo.com.cn</code> 的浏览器中，从 DevTools → Network → 任意
+      <code>webcloud.vivo.com.cn</code> 请求的请求头里复制 <code>Cookie</code>，整段粘贴到下面。
+      必需的键：<code>vivo_yun_csrftoken</code>、<code>vivo_account_cookie_iqoo_vivotoken</code>。
+    </p>
+    <label>Cookie 字符串</label>
+    <textarea id="importBox" placeholder="vivo_account_cookie_iqoo_vivotoken=...; vivo_yun_csrftoken=..."></textarea>
+    <div class="btns">
+      <button id="btnImportDo" class="primary">导入并校验</button>
+      <button class="ghost" data-close="modalImport">取消</button>
+    </div>
+  </div>
+</div>
+
+<!-- 二次验证 -->
+<div class="modal" id="modalAuth">
+  <div class="box">
+    <h2>安全验证</h2>
+    <p class="tip" id="authTip">该操作涉及隐私，需要二次验证。</p>
+    <div id="authForm"></div>
+    <div class="btns">
+      <button id="btnAuthSubmit" class="primary">提交验证</button>
+      <button class="ghost" data-close="modalAuth">取消</button>
+    </div>
+  </div>
+</div>
+
+<!-- 锁定留言 -->
+<div class="modal" id="modalLock">
+  <div class="box">
+    <h2>锁定屏幕</h2>
+    <p class="tip">设备锁屏后会显示你填写的联系方式，方便拾到者联系你。</p>
+    <label>联系电话</label>
+    <input id="lockTel" maxlength="20" placeholder="留空则使用默认提示">
+    <label>留言</label>
+    <input id="lockMsg" maxlength="60" placeholder="手机已丢失，请拨打电话联系我">
+    <div class="btns">
+      <button id="btnLockDo" class="primary">发送锁定指令</button>
+      <button class="ghost" data-close="modalLock">取消</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<!-- 分享位置（PC：二维码指向高德位置/精简共享页；手机：直接跳高德 App） -->
+<div class="modal" id="modalShare">
+  <div class="box">
+    <h2>分享位置</h2>
+    <p class="tip" id="shareTip">扫码后在手机上打开高德地图查看这个位置。</p>
+    <div class="tabs" id="shareQrTabs" style="margin-top:0">
+      <button class="tab active" data-qr="amap">高德位置</button>
+      <button class="tab" data-qr="page">精简共享页</button>
+    </div>
+    <div id="shareQrBox" style="display:flex;justify-content:center;padding:4px 0 8px"></div>
+    <div class="mini" id="shareQrHint" style="text-align:center;margin-bottom:8px"></div>
+    <div class="kv" style="grid-template-columns:72px 1fr">
+      <dt>对象</dt><dd id="shareName">—</dd>
+      <dt>地址</dt><dd id="shareDesc">—</dd>
+      <dt>时间</dt><dd id="shareTime">—</dd>
+    </div>
+    <label>精简共享页（家人打开只看位置）</label>
+    <input id="sharePageUrl" readonly>
+    <label>高德地图链接</label>
+    <input id="shareAmapUrl" readonly>
+    <div class="btns">
+      <button id="btnShareCopyPage" class="ghost">复制共享页</button>
+      <button id="btnShareAmap" class="primary">打开高德</button>
+      <button class="ghost" data-close="modalShare">关闭</button>
+    </div>
+  </div>
+</div>
+
+<script src="vendor/leaflet.js"></script>
+<script>
+/* ------------------------------------------------------------------ *
+ * 坐标系转换：vivo 官方前端把经纬度直接喂给 BMapGL.Point(lng,lat)，
+ * 说明服务端返回的是 BD09。高德/OSM 瓦片用 GCJ02，需要换算。
+ * ------------------------------------------------------------------ */
+const X_PI = Math.PI * 3000.0 / 180.0;
+function bd09ToGcj02(lng, lat){
+  const x = lng - 0.0065, y = lat - 0.006;
+  const z = Math.sqrt(x*x + y*y) - 0.00002 * Math.sin(y * X_PI);
+  const t = Math.atan2(y, x) - 0.000003 * Math.cos(x * X_PI);
+  return [z * Math.cos(t), z * Math.sin(t)]; // [lng, lat]
+}
+
+/* ------------------------------------------------------------------ *
+ * 基础 UI 工具
+ * ------------------------------------------------------------------ */
+const $ = (id) => document.getElementById(id);
+const state = {
+  logged:false, devices:[], current:null,
+  side:'devices',
+  family:{members:[], current:null, accountRole:null, events:[], marks:[]},
+  map:null, marker:null, trackLine:null, historyMarkers:[],
+  auth:{sequenceNo:"", needIdentity:false, needSlider:false, supportTypes:0, mode:"",
+        pending:null, ticket:"", constID:"", sliderNo:""},
+};
+
+function toast(msg, isErr){
+  const el = $('toast');
+  el.textContent = msg;
+  el.className = 'toast show' + (isErr ? ' err' : '');
+  clearTimeout(el._t);
+  el._t = setTimeout(()=>{ el.className = 'toast'; }, 2600);
+}
+function logLine(text){
+  const el = $('log');
+  const t = new Date().toLocaleTimeString('zh-CN', {hour12:false});
+  el.textContent = `[${t}] ${text}\n` + el.textContent;
+}
+
+function openModal(id){ $(id).classList.add('show'); }
+function closeModal(id){ $(id).classList.remove('show'); }
+document.querySelectorAll('[data-close]').forEach(b=>{
+  b.onclick = ()=> closeModal(b.dataset.close);
+});
+document.querySelectorAll('.modal').forEach(m=>{
+  m.addEventListener('click', e=>{ if(e.target === m) m.classList.remove('show'); });
+});
+
+/* ------------------------------------------------------------------ *
+ * 地图
+ * ------------------------------------------------------------------ */
+function initMap(){
+  if (state.map) return;
+  state.map = L.map('map', {center:[39.9042, 116.4074], zoom:12, zoomControl:true});
+  L.tileLayer('https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}', {
+    subdomains:'1234', maxZoom:18,
+    attribution:'&copy; 高德地图'
+  }).addTo(state.map);
+  L.control.scale({imperial:false}).addTo(state.map);
+}
+
+function toDisplay(lng, lat){
+  if ($('coordMode').value === 'raw') return [lat, lng];
+  const [x, y] = bd09ToGcj02(Number(lng), Number(lat));
+  return [y, x];
+}
+
+function showPoint(pos, opts={}){
+  if (!pos || pos.longitude === undefined || pos.longitude === null) return;
+  initMap();
+  const ll = toDisplay(pos.longitude, pos.latitude);
+  if (state.marker) state.map.removeLayer(state.marker);
+  const color = pos.offline ? '#d29922' : '#3d8bfd';
+  state.marker = L.circleMarker(ll, {
+    radius:9, color:'#fff', weight:2, fillColor:color, fillOpacity:1
+  }).addTo(state.map);
+  const desc = pos.locationDesc || '(未解析地址)';
+  const when = pos.time ? new Date(Number(pos.time)).toLocaleString('zh-CN', {hour12:false}) : '—';
+  state.marker.bindPopup(
+    `<b>${desc}</b><br>${when}<br>` +
+    `<span style="color:#8b98a5">${pos.offline ? '离线定位（缓存）' : '实时定位'}</span>`
+  ).openPopup();
+  state.map.setView(ll, Math.max(state.map.getZoom(), 15));
+}
+
+function drawTrack(points){
+  initMap();
+  if (state.trackLine) { state.map.removeLayer(state.trackLine); state.trackLine = null; }
+  const latlngs = points
+    .filter(p => p.longitude != null && p.latitude != null)
+    .map(p => toDisplay(p.longitude, p.latitude));
+  if (!latlngs.length) { toast('没有轨迹点', true); return; }
+  state.trackLine = L.polyline(latlngs, {color:'#579cf8', weight:5, opacity:.9}).addTo(state.map);
+  L.circleMarker(latlngs[0], {radius:5, color:'#2ea043', fillColor:'#2ea043', fillOpacity:1})
+    .addTo(state.map).bindTooltip('起点');
+  L.circleMarker(latlngs[latlngs.length-1], {radius:5, color:'#f85149', fillColor:'#f85149', fillOpacity:1})
+    .addTo(state.map).bindTooltip('终点');
+  state.map.fitBounds(state.trackLine.getBounds(), {padding:[30,30]});
+  toast(`已绘制 ${latlngs.length} 个轨迹点`);
+}
+
+function clearHistoryMarkers(){
+  state.historyMarkers.forEach(m=> state.map && state.map.removeLayer(m));
+  state.historyMarkers = [];
+}
+
+/* ------------------------------------------------------------------ *
+ * 后端请求
+ * ------------------------------------------------------------------ */
+async function api(path, opts={}){
+  const init = {method: opts.method || 'GET', headers:{}};
+  if (opts.body){
+    init.method = 'POST';
+    init.headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(opts.body);
+  }
+  const r = await fetch(path, init);
+  let data;
+  try { data = await r.json(); }
+  catch(e){ throw new Error('响应不是 JSON: ' + (await r.text()).slice(0,150)); }
+  if (!data.ok){
+    const msg = data.msg || ('错误码 ' + data.code);
+    if (data.code === 21005 || data.code === 20005){
+      setLogged(false);
+      showBanner('登录状态已失效，请重新登录。');
+    }
+    throw new Error(msg);
+  }
+  return data;
+}
+
+function showBanner(text){
+  const b = $('banner');
+  b.textContent = text;
+  b.classList.add('show');
+}
+// 演示模式：不隐藏 banner，直接写死提示，避免被 hideBanner 清掉
+function showDemoBanner(){
+  const b = $('banner');
+  b.textContent = '演示模式：设备、定位、指令全部是本地假数据（app/data/mock_devices.json），不会发到 vivo 服务器。';
+  b.classList.add('show');
+}
+function hideBanner(){ $('banner').classList.remove('show'); }
+
+function setLogged(v){
+  state.logged = !!v;
+  const chip = $('sessionChip');
+  chip.textContent = v ? '已登录' : '未登录';
+  chip.className = 'chip ' + (v ? 'ok' : 'bad');
+  $('btnLogin').textContent = v ? '重新登录' : '登录';
+}
+
+/* ------------------------------------------------------------------ *
+ * 会话
+ * ------------------------------------------------------------------ */
+async function refreshStatus(){
+  try {
+    const d = await api('/api/status');
+    const browserTab = document.querySelector('#loginTabs [data-tab="browser"]');
+    browserTab.hidden = d.browserLoginAvailable === false;
+    if (browserTab.hidden && browserTab.classList.contains('active')){
+      document.querySelector('#loginTabs [data-tab="pwd"]').click();
+    }
+    setLogged(d.logged);
+    if (d.logged){
+      if (d.demo) showDemoBanner(); else hideBanner();
+      logLine(`会话有效（${d.data.count} 条 Cookie）`);
+      refreshDevices();
+    } else if (d.data.has_login_cookie){
+      showBanner('已保存的 Cookie 已失效：' + (d.note || '请重新登录'));
+      logLine('Cookie 存在但校验失败：' + (d.note || ''));
+    } else {
+      logLine('尚未登录');
+    }
+  } catch(e){ logLine('状态检查失败：' + e.message); }
+}
+
+let loginTimer = null;
+$('btnLogin').onclick = ()=> openModal('modalLogin');
+$('btnImport').onclick = ()=> openModal('modalImport');
+$('btnLogout').onclick = async ()=>{
+  await api('/api/login/clear', {body:{}});
+  setLogged(false);
+  state.devices = []; state.current = null;
+  renderDevices(); renderCurrent();
+  toast('会话已清除');
+};
+
+/* ---------------- 登录面板：Tab 切换 ---------------- */
+document.querySelectorAll('#loginTabs .tab').forEach(t=>{
+  t.onclick = ()=>{
+    document.querySelectorAll('#loginTabs .tab').forEach(x=> x.classList.remove('active'));
+    t.classList.add('active');
+    ['pwd','sms','browser'].forEach(k=>{
+      $('pane' + k[0].toUpperCase() + k.slice(1)).hidden = (k !== t.dataset.tab);
+    });
+  };
+});
+
+function loginMsg(text, isErr){
+  const el = $('loginMsg');
+  el.hidden = false;
+  const t = new Date().toLocaleTimeString('zh-CN', {hour12:false});
+  el.textContent = `[${t}] ${text}\n` + el.textContent;
+  if (isErr) toast(text, true);
+}
+function afterLogin(d){
+  $('loginMsg').hidden = false;
+  if (d.logged){
+    loginMsg('登录成功，会话已保存');
+    toast('登录成功');
+    closeModal('modalLogin');
+    refreshStatus();
+    return true;
+  }
+  loginMsg('登录失败：' + (d.data?.login?.msg || d.msg || '未知错误'), true);
+  return false;
+}
+
+/* ---------------- 顶象滑块 ---------------- */
+const dx = {cap:null, scene:'smsLogin', resolve:null};
+
+function loadScript(src, id, timeoutMs){
+  return new Promise((resolve, reject)=>{
+    const old = document.getElementById(id);
+    if (old){ old.remove(); }
+    const s = document.createElement('script');
+    s.id = id; s.src = src; s.async = true;
+    let done = false;
+    const timer = setTimeout(()=>{
+      if (done) return;
+      done = true;
+      reject(new Error('加载超时: ' + src));
+    }, timeoutMs || 20000);
+    s.onload = ()=>{ if (done) return; done = true; clearTimeout(timer); resolve(true); };
+    s.onerror = ()=>{ if (done) return; done = true; clearTimeout(timer); reject(new Error('加载失败: ' + src)); };
+    document.head.appendChild(s);
+  });
+}
+
+async function showCaptcha(scene, onTicket){
+  $('dxBox').hidden = false;
+  $('dxScene').textContent = scene === 'accountLogin' ? '账号密码登录' : '短信登录';
+  $('dxCaptcha').innerHTML = '';
+  try {
+    const meta = await api('/api/passport/captcha?scene=' + encodeURIComponent(scene));
+    const info = meta.data || {};
+    if (!window.VivoCaptcha){
+      // 本地缓存优先（离线也能用），失败再回源
+      const localSdk = 'vendor/dingxiang-sdk.js';
+      const useLocal = await fetch(localSdk, {method:'HEAD'}).then(r=> r.ok).catch(()=> false);
+      await loadScript(useLocal ? localSdk : info.sdkUrl, 'dxsdk', 25000);
+    }
+    dx.cap = new window.VivoCaptcha(info.params, {
+      element: 'dxCaptcha',
+      language: 'cn',
+      style: 'embed',
+      width: 320,
+      verifySuccess: (token)=>{
+        const constID = (()=>{ try { return dx.cap.constId(); } catch(e){ return ''; } })();
+        dx.cap.hide();
+        $('dxBox').hidden = true;
+        loginMsg('滑块通过，ticket=' + String(token).slice(0, 12) + '…');
+        onTicket(String(token), String(constID || ''));
+      },
+      loadSdkFail: (e)=> loginMsg('滑块 SDK 加载失败：' + e, true),
+      loadSdkSuccess: ()=> loginMsg('滑块已加载，请拖动'),
+    });
+    dx.cap.show();
+  } catch(e){
+    loginMsg('滑块初始化失败：' + e.message, true);
+    $('dxBox').hidden = true;
+  }
+}
+$('btnDxCancel').onclick = ()=>{
+  try { dx.cap && dx.cap.hide(); } catch(e){}
+  $('dxBox').hidden = true;
+};
+
+/* ---------------- 账号密码登录 ---------------- */
+async function doPasswordLogin(ticket, constID){
+  const account = $('pwdAccount').value.trim();
+  const password = $('pwdPassword').value;
+  if (!account || !password){ toast('请填写账号和密码', true); return; }
+  try {
+    const d = await api('/api/passport/login', {body:{
+      account, password, ticket: ticket || '', constID: constID || ''
+    }});
+    const r = d.data || {};
+    if (d.logged){ return afterLogin(d); }
+    if (r.need_slider){
+      loginMsg(`服务端要求人机验证（code ${r.code}），请完成滑块…`);
+      await showCaptcha('accountLogin', (tk, cid)=> doPasswordLogin(tk, cid));
+      return;
+    }
+    loginMsg(`登录失败 [${r.code}] ${r.msg || ''}`, true);
+  } catch(e){ loginMsg('请求失败：' + e.message, true); }
+}
+$('btnPwdLogin').onclick = ()=> doPasswordLogin('', '');
+
+/* ---------------- 短信登录 ---------------- */
+let smsTick = null;
+async function doSmsSend(ticket, constID){
+  const phone = $('smsPhone').value.trim();
+  if (!phone){ toast('请填写手机号', true); return; }
+  try {
+    const d = await api('/api/passport/sms/send', {body:{
+      phone, ticket: ticket || '', constID: constID || ''
+    }});
+    const r = d.data || {};
+    if (r.need_slider){
+      loginMsg('发送验证码需要人机验证，请完成滑块…');
+      await showCaptcha('smsLogin', (tk, cid)=> doSmsSend(tk, cid));
+      return;
+    }
+    if (d.sent){
+      loginMsg('验证码已发送');
+      const btn = $('btnSmsSend');
+      let n = 60; btn.disabled = true; btn.textContent = `${n}s`;
+      clearInterval(smsTick);
+      smsTick = setInterval(()=>{
+        n--; btn.textContent = n > 0 ? `${n}s` : '发送验证码';
+        if (n <= 0){ clearInterval(smsTick); btn.disabled = false; }
+      }, 1000);
+    } else {
+      loginMsg(`发送失败 [${r.code}] ${r.msg || ''}`, true);
+    }
+  } catch(e){ loginMsg('请求失败：' + e.message, true); }
+}
+$('btnSmsSend').onclick = ()=> doSmsSend('', '');
+
+async function doSmsLogin(ticket, constID){
+  const phone = $('smsPhone').value.trim();
+  const code = $('smsCode').value.trim();
+  if (!phone || !code){ toast('请填写手机号和验证码', true); return; }
+  try {
+    const d = await api('/api/passport/sms/login', {body:{
+      phone, code, ticket: ticket || '', constID: constID || ''
+    }});
+    const r = d.data || {};
+    if (d.logged){ return afterLogin(d); }
+    if (r.need_slider){
+      loginMsg('登录需要人机验证，请完成滑块…');
+      await showCaptcha('smsLogin', (tk, cid)=> doSmsLogin(tk, cid));
+      return;
+    }
+    loginMsg(`登录失败 [${r.code}] ${r.msg || ''}`, true);
+  } catch(e){ loginMsg('请求失败：' + e.message, true); }
+}
+$('btnSmsLogin').onclick = ()=> doSmsLogin('', '');
+
+/* ---------------- 浏览器登录（兜底） ---------------- */
+$('btnLoginStart').onclick = async ()=>{
+  $('loginState').textContent = '正在启动 Chrome…';
+  try {
+    await api('/api/login/start', {body:{headless:false, timeout:300}});
+  } catch(e){
+    $('loginState').textContent = '启动失败：' + e.message;
+    return;
+  }
+  if (loginTimer) clearInterval(loginTimer);
+  loginTimer = setInterval(async ()=>{
+    try {
+      const d = await api('/api/login/state');
+      const st = d.data;
+      $('loginState').textContent = `[${st.step}] ${st.message}`;
+      if (!st.running){
+        clearInterval(loginTimer); loginTimer = null;
+        if (st.step === 'done'){
+          toast('登录成功，会话已保存');
+          closeModal('modalLogin');
+          refreshStatus();
+        }
+      }
+    } catch(e){
+      $('loginState').textContent = '查询失败：' + e.message;
+    }
+  }, 1200);
+};
+
+$('btnImportDo').onclick = async ()=>{
+  const raw = $('importBox').value.trim();
+  if (!raw){ toast('请先粘贴 Cookie', true); return; }
+  try {
+    const d = await api('/api/login/import', {body:{cookies: raw}});
+    if (d.logged){
+      toast('Cookie 有效，已登录');
+      closeModal('modalImport');
+      refreshStatus();
+    } else {
+      toast('Cookie 已保存，但服务端校验失败（code ' + d.data.account_code + '）', true);
+      logLine('导入后校验失败：' + d.data.account_msg);
+    }
+  } catch(e){ toast('导入失败：' + e.message, true); }
+};
+
+/* ------------------------------------------------------------------ *
+ * 设备列表
+ * ------------------------------------------------------------------ */
+function onlineClass(v){
+  if (v === 1 || v === true) return 'on';
+  if (v === 2 || v === 1.5) return 'wait';
+  if (v === 0 || v === false) return 'off';
+  return '';
+}
+function onlineText(v){
+  const map = {1:'在线', 2:'离线待唤醒', 0:'离线', '-1':'未知'};
+  return map[String(v)] ?? '未知';
+}
+
+const IOT_TYPES = [3, 4, 6, 7];
+
+function deviceKind(d){
+  // 与后端 VivoFind.kind 保持一致
+  if (d.memberOpenid || d._family) return 'family';
+  if (d.iotMac) return 'iot';
+  if (IOT_TYPES.includes(Number(d.deviceType)) && !d.emmcId) return 'iot';
+  return 'phone';
+}
+
+function normalizeDevice(d){
+  // v3/devices 的字段名在不同版本里略有差异，这里统一兜底
+  return {
+    emmcId: d.emmcId || '',
+    imei: d.imei || '',
+    version: d.version || d.lostTrackVersion || '',
+    model: d.model || d.alias || '',
+    deviceName: d.deviceName || d.deviceNickName || d.name || d.model || '未命名设备',
+    deviceType: d.deviceType || '',
+    iotMac: d.iotMac || '',
+    iotDeviceType: d.iotDeviceType || d.deviceType || '',
+    memberOpenid: d.memberOpenid || '',
+    kind: deviceKind(d),
+    online: d.online,
+    utime: d.utime || 0,
+    lost: d.lost || 0,
+    lostModeStatus: d.lostModeStatus || 0,
+    ringStatus: d.ringStatus || 0,
+    clearStatus: d.clearStatus,
+    location: d.location || null,
+    raw: d,
+  };
+}
+
+function renderDevices(){
+  if (state.side === 'family') return;   // 家庭标签页占用了同一个列表容器
+  const box = $('devlist');
+  if (!state.devices.length){
+    box.innerHTML = '<div class="mini" style="padding:8px">' +
+      (state.logged ? '没有设备，点“刷新”重试' : '请先登录') + '</div>';
+    return;
+  }
+  box.innerHTML = '';
+  state.devices.forEach((d, i)=>{
+    const el = document.createElement('div');
+    el.className = 'dev' + (state.current && state.current.emmcId === d.emmcId ? ' active' : '');
+    const desc = d.location && d.location.locationDesc ? d.location.locationDesc : '暂无定位信息';
+    el.innerHTML = `
+      <div class="row1">
+        <span class="dot ${onlineClass(d.online)}"></span>
+        <span class="name">${escapeHtml(d.deviceName)}</span>
+        ${d.kind !== 'phone' ? `<span class="badge">${d.kind === 'family' ? '家庭' : '穿戴'}</span>` : ''}
+      </div>
+      <div class="model">${escapeHtml(d.model)} · ${onlineText(d.online)}</div>
+      <div class="desc">${escapeHtml(desc)}</div>`;
+    el.onclick = ()=> selectDevice(d);
+    box.appendChild(el);
+  });
+}
+
+function escapeHtml(s){
+  return String(s == null ? '' : s)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;');
+}
+
+/* ------------------------------------------------------------------ *
+ * 家庭成员（/share/web/*：家人位置共享）
+ * ------------------------------------------------------------------ */
+function sideTab(){
+  const active = document.querySelector('.sidetabs .stab.active');
+  return active ? active.dataset.side : 'devices';
+}
+
+function applyPaneVisibility(){
+  // 地图下方只留当前标签页要看的卡片：设备页 = 设备相关；家庭页 = 家人信息卡；日志始终保留
+  const side = state.side;
+  document.querySelectorAll('.panels .card').forEach(c=>{
+    const pane = c.dataset.pane || 'always';
+    c.style.display = (pane === 'always' || pane === side) ? '' : 'none';
+  });
+}
+
+function switchSide(side){
+  document.querySelectorAll('.sidetabs .stab').forEach(b=>{
+    b.classList.toggle('active', b.dataset.side === side);
+  });
+  state.side = side;
+  $('asideTitle').textContent = side === 'family' ? '家庭成员' : '我的设备';
+  // 工具条上的定位/轨迹/历史/探测都是「对设备」的动作；家庭成员有自己那组按钮，
+  // 两块同时可用最容易点错作用对象，所以按标签页收起（坐标系下拉保留）。
+  ['btnLocate', 'btnTrack', 'btnHistory', 'btnExtro'].forEach(id=>{
+    const b = $(id);
+    if (b) b.style.display = side === 'family' ? 'none' : '';
+  });
+  applyPaneVisibility();
+  if (side === 'family'){
+    if (!state.family.members.length) refreshFamily();
+    else { renderFamily(); drawFamilyMarks(); }
+  } else {
+    // 家庭成员的绿点不是「我的设备」，切回去时收起来，避免和定位点混淆
+    (state.family.marks || []).forEach(mk=> state.map && state.map.removeLayer(mk));
+    state.family.marks = [];
+    renderDevices();
+    // 上面统一恢复了 display，穿戴设备需要再按能力表收一次（历史/探测）
+    if (state.current) applyDeviceCapabilities(state.current);
+  }
+}
+
+function memberInitial(m){
+  const n = (m.nickname || m.remark || '家人').trim();
+  return n ? n.slice(0, 1) : '家';
+}
+
+/* 官方 find_app.js fmtLocationDisc：地址里有中英文逗号时只取第一段
+   （ShareList 卡片用截断版；ShareDetail 详情卡用完整 locationDesc） */
+function fmtLocationDisc(text){
+  const s = String(text || '');
+  if (!s) return '';
+  const sep = s.indexOf('，') > -1 ? '，' : (s.indexOf(',') > -1 ? ',' : '');
+  return sep ? s.split(sep)[0] : s;
+}
+
+/* 官方 ShareList/ShareDetail 的 fmtTime：
+   与服务端 timestamp 的差值 < 1 分钟 → 「现在」，< 365 天 → 「MM月dd日 hh:mm」，
+   否则带年份。这里用本地时间差近似（服务端 timestamp 与本地时钟基本一致）。 */
+function fmtShortTime(ts){
+  if (!ts) return '';
+  const d = new Date(Number(ts));
+  if (isNaN(d.getTime())) return '';
+  const diff = Date.now() - Number(ts);
+  if (diff < 60000) return '现在';
+  const pad = n => String(n).padStart(2, '0');
+  const base = `${pad(d.getMonth()+1)}月${pad(d.getDate())}日 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return diff < 60000 * 60 * 24 * 365 ? base : `${d.getFullYear()}年${base}`;
+}
+
+/* 官方 chunk-109d7e73.js:shareSubText 的中文文案，一字不改地照抄 */
+function memberSubText(m){
+  const sharedBy = m.sharedBy;
+  const ctime = m.location && m.location.time;
+  const when = ctime ? fmtShortTime(ctime) : '';
+  if (String(sharedBy) === '2'){
+    let text;
+    if (String(m.online) === '2' || m.onlineText === '在线') text = when;
+    else text = ctime ? ('对方的设备未联网或已关机，定位更新于：' + when)
+                      : '对方的设备未联网或已关机';
+    if (Number(m.accountRole) === 2 && !m.hasIdentifyDevice){
+      const kids = (m.childDevices || []).length;
+      text = (kids ? '暂无设备代表孩子位置' : '孩子账号下无设备或暂未授权查找应用')
+        + (ctime ? ('，定位更新于：' + when) : '');
+    }
+    return text;
+  }
+  if (String(sharedBy) === '9') return '对方已将您移出共享成员列表';
+  return '对方未与您共享位置';
+}
+
+function renderFamily(){
+  const box = $('devlist');
+  const list = state.family.members || [];
+  if (!list.length){
+    box.innerHTML = '<div class="mini" style="padding:8px">' +
+      (state.logged ? '没有共享位置的家人。位置共享需在「设置 → vivo 账号 → 家人共享 → 共享位置」里开启。' : '请先登录') +
+      '</div>';
+    return;
+  }
+  box.innerHTML = '';
+  list.forEach(m=>{
+    const el = document.createElement('div');
+    const active = state.family.current && state.family.current.openid === m.openid;
+    el.className = 'dev member' + (active ? ' active' : '') + (m.onlineText === '离线' ? ' off' : '');
+    const loc = m.location || {};
+    // 官方 ShareList：地址只取第一段（fmtLocationDisc），没有位置时给「对方未与您共享位置」
+    const desc = loc.hasLocation
+      ? (fmtLocationDisc(loc.locationDesc) || `${loc.longitude}, ${loc.latitude}`)
+      : memberSubText(m);
+    const when = loc.time ? fmtShortTime(loc.time) : '';
+    const av = m.avatar
+      ? `<span class="avatar"><img src="${escapeHtml(m.avatar)}" alt=""></span>`
+      : `<span class="avatar">${escapeHtml(memberInitial(m))}</span>`;
+    el.innerHTML = `
+      <div class="row1">
+        ${av}
+        <span class="name">${escapeHtml(m.nickname)}</span>
+        ${Number(m.relationship) === 1 ? '<span class="tag">家庭</span>' : ''}
+        ${m.sharedToMe ? '<span class="tag self">共享给我</span>' : ''}
+      </div>
+      <div class="model"><span class="dot ${m.onlineText === '在线' ? 'on' : 'off'}"></span>
+        ${escapeHtml(m.onlineText)} · ${escapeHtml(m.sharedByText || '')}</div>
+      <div class="desc">${escapeHtml(desc)}</div>
+      ${when ? `<div class="desc">${escapeHtml(when)}</div>` : ''}`;
+    el.onclick = ()=> selectMember(m);
+    box.appendChild(el);
+  });
+}
+
+function roleText(role, shareEnabled){
+  if (role === 2) return '孩子账号';
+  if (role === 1) return '主账号';
+  if (role === 0) return '普通账号';
+  return shareEnabled === false ? '未开通位置共享' : '';
+}
+
+async function refreshFamily(){
+  if (!state.logged){ $('famInfo').textContent = '请先登录 vivo 账号。'; return; }
+  $('devlist').innerHTML = '<div class="mini" style="padding:8px">加载中…</div>';
+  try {
+    logLine('POST /share/web/init + /share/web/contact/queryAllContacts（MaodunCipher）');
+    const res = await api('/api/family/members');
+    const d = res.data || {};
+    state.family.members = d.members || [];
+    state.family.accountRole = d.accountRole;
+    $('famRoleChip').textContent = roleText(d.accountRole, d.shareEnabled);
+    logLine(`家庭成员：${state.family.members.length} 位（共享通道 ${d.shareEnabled === false ? '不可用，已回退到设备列表' : '正常'}）`);
+    if (sideTab() === 'family') renderFamily();
+    // 列表里带了位置就直接在地图上铺点（官方 ShareList 用 drawMarks 一次画全部成员）
+    if (state.side === 'family') drawFamilyMarks();
+  } catch(e){
+    $('devlist').innerHTML = '<div class="mini" style="padding:8px">加载失败：' + escapeHtml(e.message) + '</div>';
+    logLine('家庭成员获取失败：' + e.message);
+  }
+}
+
+function drawFamilyMarks(){
+  const list = (state.family.members || []).filter(m=> m.location && m.location.hasLocation);
+  if (!state.family.marks) state.family.marks = [];
+  state.family.marks.forEach(mk=> state.map && state.map.removeLayer(mk));
+  state.family.marks = [];
+  if (!list.length) return;
+  initMap();
+  list.forEach(m=>{
+    const ll = toDisplay(m.location.longitude, m.location.latitude);
+    const mk = L.circleMarker(ll, {
+      radius:7, color:'#fff', weight:1.5, fillColor:'#2ea043', fillOpacity:.85
+    }).addTo(state.map);
+    mk.bindTooltip(m.nickname);
+    mk.on('click', ()=> selectMember(m));
+    state.family.marks.push(mk);
+  });
+}
+
+function memberInfoHtml(m){
+  const sub = memberSubText(m);
+  const kids = m.childDevices || [];
+  const devs = m.devices || [];
+  let html = `<div><b>${escapeHtml(m.nickname)}</b>`
+    + (m.sharedByText ? ` · <span class="mini" style="display:inline">${escapeHtml(m.sharedByText)}</span>` : '')
+    + `</div>`
+    + `<div class="mini">${escapeHtml(sub || '—')}</div>`;
+  if (Number(m.accountRole) === 2){
+    // 官方 ShareDetail：孩子账号下多台设备时，选一台「代表孩子位置」
+    if (!kids.length){
+      html += '<div class="mini">孩子账号下无设备或暂未授权查找应用</div>';
+    } else {
+      html += '<div class="mini" style="margin-top:6px">代表孩子位置的设备：</div><div class="btns" style="gap:6px;flex-wrap:wrap">';
+      kids.forEach(k=>{
+        const on = k.asBindDevice ? 'primary' : 'ghost';
+        html += `<button class="${on}" style="padding:4px 8px;font-size:11px" `
+          + `data-child="${escapeHtml(k.emmcId)}">${escapeHtml(k.model || k.emmcId)}</button>`;
+      });
+      html += '</div>';
+    }
+  } else if (devs.length){
+    html += `<div class="mini">共享设备：${escapeHtml(devs.map(d=> d.deviceName || d.model || d.emmcId).join('、'))}</div>`;
+  }
+  return html;
+}
+
+function bindMemberButtons(m){
+  document.querySelectorAll('#famInfo [data-child]').forEach(b=>{
+    b.onclick = async ()=>{
+      const emmc = b.dataset.child;
+      const kid = (m.childDevices || []).find(k=> k.emmcId === emmc) || {};
+      try {
+        logLine('POST /share/web/contact/switchChildDevice openid=' + m.openid + ' emmcId=' + emmc);
+        const res = await api('/api/family/child-device',
+          {body:{openid: m.openid, emmcId: emmc}});
+        const d = res.data || {};
+        if (d.code && d.code !== 0){ toast(d.msg || ('切换失败 code ' + d.code), true); return; }
+        (m.childDevices || []).forEach(k=>{ k.asBindDevice = (k.emmcId === emmc); });
+        $('famInfo').innerHTML = memberInfoHtml(m);
+        bindMemberButtons(m);
+        toast('已切换代表设备：' + (kid.model || emmc));
+      } catch(e){ toast('切换失败：' + e.message, true); }
+    };
+  });
+}
+
+async function selectMember(m){
+  state.family.current = m;
+  if (state.side !== 'family') switchSide('family');
+  $('famActions').style.display = 'flex';
+  $('famEvents').innerHTML = '';
+  $('famInfo').innerHTML = memberInfoHtml(m);
+  bindMemberButtons(m);
+  renderFamily();
+  locateMember(m);
+  // 详情接口会补上 lastLocation / onlineStatus / 孩子在用设备，这里静默刷新一次
+  try {
+    const res = await api('/api/family/member?openid=' + encodeURIComponent(m.openid));
+    const d = res.data || {};
+    const fresh = d.member || {};
+    if (fresh.openid && state.family.current && state.family.current.openid === fresh.openid){
+      const merged = Object.assign({}, m, fresh);
+      state.family.current = merged;
+      const idx = state.family.members.findIndex(x=> x.openid === fresh.openid);
+      if (idx >= 0) state.family.members[idx] = merged;
+      $('famInfo').innerHTML = memberInfoHtml(merged);
+      bindMemberButtons(merged);
+      renderFamily();
+      // 详情里的 lastLocation 才是最新值，落点要用刷新后的坐标
+      const wasLoc = (m.location && m.location.time) || null;
+      const nowLoc = (merged.location && merged.location.time) || null;
+      if (wasLoc !== nowLoc) locateMember(merged);
+    }
+    state.family.events = d.events || [];
+    renderEvents(state.family.events);
+  } catch(e){
+    logLine('成员详情读取失败：' + e.message);
+  }
+}
+
+function locateMember(m){
+  const loc = (m && m.location) || {};
+  if (!loc.hasLocation){
+    toast('该成员暂无位置：' + memberSubText(m), true);
+    return;
+  }
+  showPoint({
+    longitude: loc.longitude, latitude: loc.latitude,
+    time: loc.time, locationDesc: loc.locationDesc,
+    offline: m.onlineText !== '在线',
+  });
+  toast(m.nickname + ' 的位置已显示');
+}
+
+/* 「刷新位置」：只针对当前选中的成员，实时打一次成员详情（/share/web/contact/querySingleContacts）
+   并重绘卡片 / 列表 / 地图，不动其他成员，避免家庭页一次刷新一大片 */
+async function refreshMemberLocation(m){
+  if (!m || !m.openid){ toast('请先选择家庭成员', true); return; }
+  const btn = $('btnFamRefresh');
+  if (btn) btn.disabled = true;
+  try {
+    logLine('POST /share/web/contact/querySingleContacts target=' + m.openid + '（手动刷新位置）');
+    const res = await api('/api/family/member?openid=' + encodeURIComponent(m.openid));
+    const fresh = (res.data && res.data.member) || {};
+    const merged = Object.assign({}, m, fresh);
+    state.family.current = merged;
+    const idx = state.family.members.findIndex(x=> x.openid === merged.openid);
+    if (idx >= 0) state.family.members[idx] = merged;
+    $('famInfo').innerHTML = memberInfoHtml(merged);
+    bindMemberButtons(merged);
+    renderFamily();
+    if (state.side === 'family') drawFamilyMarks();
+    if (merged.location && merged.location.hasLocation){
+      locateMember(merged);
+    } else {
+      toast('该成员暂无位置：' + memberSubText(merged), true);
+    }
+  } catch(e){
+    toast('位置刷新失败：' + e.message, true);
+    logLine('位置刷新失败：' + e.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+/* 官方 PositionHistory 用 dayjs(ctime, "hh:mm") 显示时间，ctime 既可能是毫秒
+   时间戳，也可能是 "2026-11-29 09:12:00" 这样的字符串，这里两种都吃 */
+function fmtEventTime(ts){
+  if (ts == null || ts === '') return '';
+  const text = String(ts);
+  const d = /^\d+$/.test(text)
+    ? new Date(Number(text))
+    : new Date(text.replace(/-/g, '/'));
+  if (isNaN(d.getTime())) return text;
+  const pad = n => String(n).padStart(2, '0');
+  return `${pad(d.getMonth()+1)}月${pad(d.getDate())}日 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function renderEvents(events){
+  const box = $('famEvents');
+  if (!events || !events.length){
+    box.innerHTML = '<div class="mini">暂无位置提醒记录（官方保存 90 天）</div>';
+    return;
+  }
+  // 官方 PositionHistory 的文案：「<昵称> 已<action> <备注 | poi（N米）>」
+  box.innerHTML = events.map(e=>{
+    const when = fmtEventTime(e.ctime);
+    const action = e.action || (e.type === 1 ? '到达' : (e.type === 2 ? '离开' : '触发提醒'));
+    const radius = e.geofenceRadius != null ? e.geofenceRadius : e.radius;
+    const where = e.remark
+      ? `“${e.remark}”`
+      : `${e.poi || ''}（${radius == null ? '-' : radius} 米）`;
+    const who = e.nickName ? `${e.nickName} 已` : '';
+    return `<div class="ev"><div class="t">${escapeHtml(when)}</div>`
+      + `${escapeHtml(who + action + ' ')}${escapeHtml(where)}</div>`;
+  }).join('');
+}
+
+$('btnFamLocate').onclick = ()=>{
+  const m = state.family.current;
+  if (!m){ toast('请先选择家庭成员', true); return; }
+  locateMember(m);
+};
+
+$('btnFamRefresh').onclick = ()=>{
+  const m = state.family.current;
+  refreshMemberLocation(m);
+};
+
+/* 分享位置：
+   - 手机（含微信内置浏览器）→ 直接 window.open 高德 App 链接
+   - PC → 弹窗两个二维码：默认「高德位置」（扫码手机直接看这个点），
+     可切到「精简共享页」（家人打开后只看位置、可刷新、可跳高德） */
+let shareState = {amapUrl:'', shareUrl:'', qrMode:'amap'};
+
+async function openShareDialog(opt){
+  // opt = {source, id, name}
+  if (!opt || !opt.id){ toast('请先选择要分享的对象', true); return; }
+  try {
+    logLine(`GET /api/share/link?source=${opt.source}&id=${opt.id}（share_link.LocationSource）`);
+    const res = await api('/api/share/link?source=' + encodeURIComponent(opt.source)
+      + '&id=' + encodeURIComponent(opt.id));
+    const d = res.data || {};
+    if (d.isMobile){
+      toast('正在打开高德地图…');
+      window.open(d.amapUrl || d.shareUrl, '_blank');
+      return;
+    }
+    const loc = d.location || {};
+    $('shareName').textContent = d.name || opt.name || '—';
+    $('shareDesc').textContent = loc.locationDesc || (d.hasLocation ? '—' : (loc.reason || '暂无位置'));
+    $('shareTime').textContent = loc.time ? fmtShortTime(loc.time) : '—';
+    $('sharePageUrl').value = d.shareUrl || '';
+    $('shareAmapUrl').value = d.amapUrl || '';
+    shareState = {amapUrl:d.amapUrl || '', shareUrl:d.shareUrl || '', qrMode:'amap'};
+    $('btnShareAmap').onclick = ()=>{ if (shareState.amapUrl) window.open(shareState.amapUrl, '_blank'); };
+    $('btnShareCopyPage').onclick = async ()=>{
+      try { await navigator.clipboard.writeText(d.shareUrl); toast('共享页链接已复制'); }
+      catch(e){ $('sharePageUrl').select(); toast('请手动复制（Ctrl+C）', true); }
+    };
+    document.querySelectorAll('#shareQrTabs .tab').forEach(t=>{
+      t.classList.toggle('active', t.dataset.qr === 'amap');
+      t.onclick = ()=>{
+        document.querySelectorAll('#shareQrTabs .tab').forEach(x=> x.classList.remove('active'));
+        t.classList.add('active');
+        shareState.qrMode = t.dataset.qr;
+        renderShareQr();
+      };
+    });
+    if (!d.hasLocation){
+      toast(loc.reason || '该目标暂无位置', true);
+    }
+    openModal('modalShare');
+    renderShareQr();
+  } catch(e){
+    toast('分享失败：' + e.message, true);
+  }
+}
+
+async function shareMemberLocation(m){
+  if (!m || !m.openid){ toast('请先选择家庭成员', true); return; }
+  await openShareDialog({source:'vivo-family', id:m.openid, name:m.nickname});
+}
+
+function renderShareQr(){
+  const qr = $('shareQrBox');
+  const hint = $('shareQrHint');
+  const isAmap = shareState.qrMode === 'amap';
+  const data = isAmap ? shareState.amapUrl : shareState.shareUrl;
+  if (!data){
+    qr.innerHTML = '<span class="mini">该成员暂无位置，无法生成二维码</span>';
+    hint.textContent = '';
+    return;
+  }
+  hint.textContent = isAmap
+    ? '手机扫码 → 高德地图打开这个点'
+    : '手机扫码 → 打开精简共享页（只看位置，可刷新）';
+  const img = new Image();
+  img.alt = isAmap ? '高德位置二维码' : '共享页二维码';
+  img.style.cssText = 'width:190px;height:190px;background:#fff;padding:8px;border-radius:8px';
+  img.onerror = ()=>{ qr.innerHTML = '<span class="mini">二维码不可用，直接复制下面的链接</span>'; };
+  img.src = '/api/share/qr?data=' + encodeURIComponent(data);
+  qr.innerHTML = '';
+  qr.appendChild(img);
+}
+
+$('btnFamShare').onclick = ()=>{
+  const m = state.family.current;
+  shareMemberLocation(m);
+};
+
+$('btnDevShare').onclick = ()=>{
+  const d = state.current;
+  if (!d){ toast('请先选择设备', true); return; }
+  openShareDialog({source:'vivo-device', id:d.emmcId, name:d.deviceName || d.model || d.emmcId});
+};
+
+$('btnFamTrack').onclick = async ()=>{
+  const m = state.family.current;
+  if (!m){ toast('请先选择家庭成员', true); return; }
+  // 孩子账号：优先用「代表孩子位置」的那台；否则用共享设备里的第一台
+  const kids = m.childDevices || [];
+  const kid = kids.find(k=> k.asBindDevice) || kids[0];
+  const dev = (m.devices && m.devices[0]) || {};
+  const emmc = (kid && kid.emmcId) || dev.emmcId || '';
+  try {
+    logLine('POST /findphone/family/positionTrack（memberOpenid + memberEmmcid）');
+    const res = await api('/api/family/track?openid=' + encodeURIComponent(m.openid)
+      + (emmc ? '&emmcId=' + encodeURIComponent(emmc) : ''));
+    const pts = (res.data && res.data.points) || [];
+    logLine(`成员轨迹点 ${pts.length} 个`);
+    if (!pts.length){ toast('该成员暂无轨迹', true); return; }
+    drawTrack(pts);
+  } catch(e){ toast('成员轨迹获取失败：' + e.message, true); }
+};
+
+$('btnFamEvents').onclick = async ()=>{
+  const m = state.family.current;
+  if (!m){ toast('请先选择家庭成员', true); return; }
+  try {
+    logLine('POST /share/web/geofence/queryEventList');
+    const res = await api('/api/family/member?openid=' + encodeURIComponent(m.openid));
+    const events = (res.data && res.data.events) || [];
+    state.family.events = events;
+    renderEvents(events);
+    toast(`位置提醒记录 ${events.length} 条`);
+  } catch(e){ toast('位置提醒记录获取失败：' + e.message, true); }
+};
+
+$('btnFamRemove').onclick = async ()=>{
+  const m = state.family.current;
+  if (!m){ toast('请先选择家庭成员', true); return; }
+  if (!confirm(`将「${m.nickname}」移出共享成员列表，并停止向他共享我的位置？`)) return;
+  try {
+    logLine('POST /share/web/contact/removeShare target=' + m.openid);
+    const res = await api('/api/family/remove', {body:{openid: m.openid}});
+    const d = res.data || {};
+    if (d.code && d.code !== 0){
+      toast(d.msg || ('移除失败 code ' + d.code), true);
+      return;
+    }
+    toast('已移除共享');
+    state.family.current = null;
+    $('famActions').style.display = 'none';
+    $('famInfo').textContent = '在左侧切到「家庭成员」并点选一位家人。';
+    $('famEvents').innerHTML = '';
+    await refreshFamily();
+  } catch(e){ toast('移除失败：' + e.message, true); }
+};
+
+document.querySelectorAll('.sidetabs .stab').forEach(b=>{
+  b.onclick = ()=> switchSide(b.dataset.side);
+});
+
+
+function applyDeviceCapabilities(d){
+  // 只按「官方前端是否真的为这类设备调用过该 endpoint」显隐：
+  //   phone  全量（含 /findphone/closeDevice、/findphone/cancelClear）
+  //   family devicestatus operate polling commands pictures lostMsg positionTrack
+  //          locationHistory snapPassword extroInfo auth telvalid
+  //          latestRemindInfo closeRemind updateRemind checkPassword
+  //          —— 没有 closeDevice / cancelClear / remove / checkVerifyCodeV2
+  //   iot    devicestatus operate polling positionTrack（基础前缀）
+  //          latestRemindInfo closeRemind updateRemind remove queryOwner
+  //          —— 没有历史/指令记录/拍照/丢失留言/备份/清除/关机
+  const kind = d ? d.kind : 'phone';
+  const isPhone = kind === 'phone';
+  const isIot = kind === 'iot';
+  const show = (cmd, on)=>{
+    const b = document.querySelector(`.cmds button[data-cmd="${cmd}"]`);
+    if (b) b.style.display = on ? '' : 'none';
+  };
+
+  show('close', isPhone);          // /findphone/closeDevice 无 family/iot 版本
+  show('cancelClear', isPhone);    // /findphone/cancelClear 无 family/iot 版本
+  show('removeWearable', isIot);   // /findphone/iot/remove 专属
+  show('16', isIot);               // 停止穿戴响铃 cmdType=16，官方只在 WearableDetail 里发
+  show('4', !isIot);               // WearableDetail 没有「锁定屏幕」，只有响铃/停止/上线提醒/移除
+  show('pictures', !isIot);        // iot 无 pictures
+  show('commands', !isIot);        // iot 无 commands
+  show('5', !isIot);               // 数据备份只对手机有意义
+  show('6', !isIot);               // 清除数据只对手机有意义
+  show('9', !isIot);               // 关闭丢失模式（穿戴没有丢失模式）
+
+  // 轨迹：穿戴也能看，但官方走「基础前缀 + IoT 参数」而不是 /iot/positionTrack
+  //   pc-FindPhone-Share-Tracks-vue.js: k="positionTrack"，
+  //   deviceType ∈ {3,4,6,7} 时只叠加 iotMac/deviceType/version=4，不改函数名
+  // 历史 / 能力探测：穿戴确实没有（服务端 404），隐藏
+  ['btnHistory', 'btnExtro'].forEach(id=>{
+    const b = $(id);
+    if (b) b.style.display = isIot ? 'none' : '';
+  });
+  if (isIot) logLine('穿戴设备：可用定位 / 响铃 / 停止响铃 / 上线提醒 / 轨迹 / 移除');
+}
+
+function selectDevice(d){
+  state.current = d;
+  // 换设备时清掉上一台的一次性验证凭据（官方 resetCheckData 的等价物）
+  resetAuth();
+  $('devChip').textContent = d.deviceName || d.model || '已选择设备';
+  renderDevices();
+  renderCurrent();
+  applyDeviceCapabilities(d);
+  if (state.logged) refreshRemind();
+  if (state.logged) refreshDevStatus();
+  if (d.location && d.location.longitude != null){
+    showPoint(d.location);
+    $('li-status').textContent = '设备列表中缓存的最后位置';
+    $('li-pos').textContent = `${d.location.longitude}, ${d.location.latitude}`;
+    $('li-desc').textContent = d.location.locationDesc || '—';
+    $('li-time').textContent = d.location.time
+      ? new Date(Number(d.location.time)).toLocaleString('zh-CN', {hour12:false}) : '—';
+  }
+}
+
+function renderCurrent(){
+  const d = state.current;
+  if (!d){
+    $('locinfo').querySelectorAll('dd').forEach(dd=> dd.textContent = '—');
+    return;
+  }
+  $('li-status').textContent = onlineText(d.online);
+  $('li-pos').textContent = d.location && d.location.longitude != null
+    ? `${d.location.longitude}, ${d.location.latitude}` : '—';
+  $('li-desc').textContent = (d.location && d.location.locationDesc) || '—';
+  $('li-time').textContent = d.location && d.location.time
+    ? new Date(Number(d.location.time)).toLocaleString('zh-CN', {hour12:false}) : '—';
+}
+
+/* 设备自身状态（devicestatus）：电量 / 信号 / 在线 / 响铃 / 丢失模式。
+   注意不能叫 refreshStatus——那个是会话检查，同名会覆盖掉启动流程。 */
+async function refreshDevStatus(){
+  const d = state.current;
+  if (!d){ toast('请先选择设备', true); return; }
+  try {
+    logLine('POST /findphone[/family|/iot]/devicestatus');
+    // 官方 queryLostStatus 会一直带着上一次的 round 重发，直到 round == -1；
+    // 这里限制 5 次，避免设备长时间不上线时把页面卡住。
+    let roundNo = 0, r = {}, data = {}, tries = 0;
+    while (tries++ < 5){
+      const res = await api('/api/devicestatus?' + new URLSearchParams({
+        emmcId: d.emmcId, imei: d.imei || '', round: String(roundNo)
+      }));
+      r = res.data || {};
+      data = r.data || {};
+      if (data.round === undefined || data.round === null || data.round === -1) break;
+      if (r.code !== 0 && r.code !== undefined) break;
+      roundNo = data.round;
+      await new Promise(res => setTimeout(res, Math.min(1000 * (data.interval || 1), 3000)));
+      if (state.current !== d) return;   // 轮询途中切换了设备
+    }
+    // 官方三处调用点都把 batteryInfo/signalInfo 放在 data 顶层，
+    // 设备自身状态（online / ringStatus / lostModeStatus）在 data.deviceVO / data.iotDeviceVO。
+    if (data.batteryInfo && data.batteryInfo.batteryCapacity != null){
+      const b = data.batteryInfo;
+      $('li-batt').textContent = b.batteryCapacity + '%'
+        + (b.isCharging == 1 ? ' · 充电中' : '');
+    } else {
+      $('li-batt').textContent = '—';
+    }
+    if (data.signalInfo){
+      const s = data.signalInfo;
+      $('li-signal').textContent = s.wifiSSID || s.simOperator || '—';
+    } else {
+      $('li-signal').textContent = '—';
+    }
+    const vo = data.deviceVO || data.iotDeviceVO || {};
+    if (vo.online != null){
+      d.online = vo.online;
+      $('li-status').textContent = onlineText(vo.online);
+    }
+    if (vo.ringStatus != null) d.ringStatus = vo.ringStatus;
+    if (vo.lostModeStatus != null) d.lostModeStatus = vo.lostModeStatus;
+    if (vo.online != null) renderDevices();
+    logLine(`设备状态 code=${r.code} round=${data.round ?? '-'} online=${vo.online ?? '-'}`
+      + ` 电量=${data.batteryInfo ? data.batteryInfo.batteryCapacity + '%' : '-'}`);
+  } catch(e){
+    logLine('设备状态读取失败：' + e.message);
+  }
+}
+$('btnStatus').onclick = refreshDevStatus;
+
+async function refreshDevices(){
+  if (!state.logged) return;
+  try {
+    logLine('GET /findphone/v3/devices');
+    const d = await api('/api/devices?full=1');
+    const p = d.data || {};
+    const raw = []
+      .concat(p.myDevices || [])
+      .concat(p.iotDevices || []);
+    (p.memberDeviceListResults || []).forEach(g=>{
+      const owner = g.memberOpenid || g.openid || '';
+      (g.devices || []).forEach(dev=>{
+        // 后端已注入 memberOpenid，这里再兜一层，保证前端 kind 判定正确
+        raw.push(owner && !dev.memberOpenid
+          ? Object.assign({}, dev, {memberOpenid: owner, _family: true})
+          : dev);
+      });
+    });
+
+    state.devices = raw.map(normalizeDevice).sort((a,b)=> (b.utime||0) - (a.utime||0));
+    logLine(`设备列表：${state.devices.length} 台（轮询 round=${p.round ?? '-'}）`);
+
+    if (!state.current && state.devices.length) selectDevice(state.devices[0]);
+    else renderDevices();
+    if (state.current){
+      const fresh = state.devices.find(x=> x.emmcId === state.current.emmcId);
+      if (fresh){ state.current = fresh; renderCurrent(); }
+    }
+  } catch(e){
+    logLine('设备列表获取失败：' + e.message);
+    toast('设备列表获取失败：' + e.message, true);
+  }
+}
+$('btnRefreshDevices').onclick = ()=>{
+  if (sideTab() === 'family') refreshFamily();
+  else refreshDevices();
+};
+
+/* ------------------------------------------------------------------ *
+ * 定位
+ * ------------------------------------------------------------------ */
+$('btnLocate').onclick = async ()=>{
+  const d = state.current;
+  if (!d){ toast('请先选择设备', true); return; }
+  $('btnLocate').disabled = true;
+  $('li-status').textContent = '定位中…';
+  logLine('POST /findphone/operate cmdType=1 → /findphone/polling 轮询');
+  try {
+    const res = await api('/api/locate', {body:{
+      emmcId: d.emmcId, imei: d.imei, maxPolls: 30
+    }});
+    const r = res.data || {};
+    logLine(`定位轮询 ${r.rounds} 次，结果：` + JSON.stringify({
+      position: r.position || null,
+      finalStatus: r.finalStatus, finalErrorCode: r.finalErrorCode
+    }));
+    if (r.position){
+      showPoint(r.position);
+      $('li-status').textContent = r.position.offline ? '离线定位（缓存位置）' : '定位成功';
+      $('li-pos').textContent = `${r.position.longitude}, ${r.position.latitude}`;
+      $('li-desc').textContent = r.position.locationDesc || '—';
+      $('li-time').textContent = r.position.time
+        ? new Date(Number(r.position.time)).toLocaleString('zh-CN', {hour12:false}) : '—';
+      if (r.batteryInfo){
+        const b = r.batteryInfo;
+        $('li-batt').textContent = (b.batteryCapacity != null ? b.batteryCapacity + '%' : '—')
+          + (b.isCharging == 1 ? ' · 充电中' : '');
+      }
+      if (r.signalInfo){
+        const s = r.signalInfo;
+        $('li-signal').textContent = s.wifiSSID || s.simOperator || '—';
+      }
+      toast('定位成功');
+    } else {
+      const err = r.error || {};
+      $('li-status').textContent = '定位失败';
+      toast('定位失败：' + (err.msg || ('errorCode ' + (r.finalErrorCode ?? '-'))) , true);
+    }
+  } catch(e){
+    logLine('定位失败：' + e.message);
+    $('li-status').textContent = '定位失败';
+    toast(e.message, true);
+  } finally {
+    $('btnLocate').disabled = false;
+  }
+};
+
+$('btnTrack').onclick = async ()=>{
+  const d = state.current;
+  if (!d){ toast('请先选择设备', true); return; }
+  try {
+    logLine('POST /findphone/positionTrack');
+    const res = await api(`/api/track?emmcId=${encodeURIComponent(d.emmcId)}&imei=${encodeURIComponent(d.imei||'')}`);
+    const pts = res.data.points || [];
+    logLine(`轨迹点 ${pts.length} 个`);
+    drawTrack(pts);
+  } catch(e){ toast('轨迹获取失败：' + e.message, true); }
+};
+
+$('btnExtro').onclick = async ()=>{
+  const d = state.current;
+  if (!d){ toast('请先选择设备', true); return; }
+  try {
+    logLine('POST /findphone/extroInfo');
+    const res = await api(`/api/extro?emmcId=${encodeURIComponent(d.emmcId)}&imei=${encodeURIComponent(d.imei||'')}`);
+    const data = res.data.data || res.data;
+    logLine('extroInfo → ' + JSON.stringify(data));
+    toast('showLostTrack = ' + (data.showLostTrack ?? '—'));
+  } catch(e){ toast('探测失败：' + e.message, true); }
+};
+
+/* ------------------------------------------------------------------ *
+ * 历史位置
+ * ------------------------------------------------------------------ */
+let historyCursor = 0, historyHasMore = false;
+$('btnHistory').onclick = async ()=>{
+  const d = state.current;
+  if (!d){ toast('请先选择设备', true); return; }
+  historyCursor = 0; historyHasMore = false;
+  $('hist').innerHTML = '<div class="mini">加载中…</div>';
+  await loadHistoryPage(true);
+};
+
+async function loadHistoryPage(reset){
+  const d = state.current;
+  try {
+    logLine(`POST /findphone/locationHistory cursor=${historyCursor}`);
+    const res = await api(
+      `/api/history?emmcId=${encodeURIComponent(d.emmcId)}` +
+      `&imei=${encodeURIComponent(d.imei||'')}` +
+      `&cursor=${historyCursor}&pageSize=100`
+    );
+    const p = res.data.data || {};
+    const list = p.locationList || [];
+    historyHasMore = !!p.hasMore;
+    if (reset) clearHistoryMarkers();
+    if (!list.length && reset){
+      $('hist').innerHTML = '<div class="mini">没有历史位置</div>';
+      return;
+    }
+    const box = $('hist');
+    if (reset) box.innerHTML = '';
+    list.forEach(item=>{
+      historyCursor = item.cmdId ?? historyCursor;
+      const div = document.createElement('div');
+      div.className = 'h';
+      const t = item.time ? new Date(Number(item.time)).toLocaleString('zh-CN', {hour12:false}) : '—';
+      div.innerHTML = `<span class="t">${t}</span><span>${escapeHtml(item.locationDesc || '未解析地址')}</span>`;
+      div.onclick = ()=>{
+        showPoint({longitude:item.longitude, latitude:item.latitude,
+                   time:item.time, locationDesc:item.locationDesc, offline:true});
+      };
+      box.appendChild(div);
+      if (item.longitude != null){
+        state.historyMarkers.push(
+          L.circleMarker(toDisplay(item.longitude, item.latitude),
+            {radius:4, color:'#8b98a5', fillColor:'#8b98a5', fillOpacity:.8})
+            .addTo(state.map)
+        );
+      }
+    });
+    if (historyHasMore){
+      const more = document.createElement('div');
+      more.className = 'h';
+      more.innerHTML = '<span class="t">…</span><span style="color:var(--accent)">加载更多</span>';
+      more.onclick = ()=> loadHistoryPage(false);
+      box.appendChild(more);
+    }
+    logLine(`历史位置 ${list.length} 条，hasMore=${historyHasMore}`);
+  } catch(e){
+    $('hist').innerHTML = '<div class="mini">加载失败：' + escapeHtml(e.message) + '</div>';
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * 指令
+ * ------------------------------------------------------------------ */
+document.querySelectorAll('.cmds button').forEach(b=>{
+  b.onclick = ()=> handleCommand(b.dataset.cmd);
+});
+
+// sequenceNo / ticket / constID 是「一次预检」的一次性凭据。官方每次开始新的
+// menuOperate 都会先 resetCheckData()（pc-FindPhone-Share-Index-vue.js），
+// 否则会把上一次验证得到的序列号带进下一次指令。
+function resetAuth(){
+  state.auth.sequenceNo = '';
+  state.auth.ticket = '';
+  state.auth.constID = '';
+  state.auth.needIdentity = false;
+  state.auth.needSlider = false;
+  state.auth.supportTypes = 0;
+  state.auth.sliderNo = '';
+  state.auth.pending = null;
+}
+
+async function handleCommand(kind){
+  const d = state.current;
+  if (!d){ toast('请先选择设备', true); return; }
+  resetAuth();
+
+  if (kind === 'pictures') return loadPictures(d);
+  if (kind === 'commands') return loadCommands(d);
+
+  if (kind === 'cancelClear'){
+    if (!confirm('撤销清除会取消已下发的「清除数据」指令。确认？')) return;
+    return sendAction(d, 'cancelClear');
+  }
+  if (kind === 'removeWearable'){
+    if (d.kind !== 'iot'){ toast('只有手表 / 耳机等穿戴设备支持移除', true); return; }
+    if (!confirm('移除后设备会从列表中消失，需要重新配对才能找回。确认移除？')) return;
+    return sendAction(d, 'removeWearable');
+  }
+
+  if (kind === 'close'){
+    if (!confirm('关机指令会让设备立即断电，且无法通过本页面再唤醒。确认发送？')) return;
+    return sendCommand(d, 'close', {});
+  }
+
+  if (kind === '4'){  // 锁定需要填写留言
+    $('lockTel').value = ''; $('lockMsg').value = '';
+    openModal('modalLock');
+    return;
+  }
+
+  // 穿戴的响铃 / 停止响铃官方不做风险预检：
+  // chunk-23e27920.js WearableDetail.startPlay 直接调 operateWearable(2 | 16)，
+  // 没有 bound.js 里那个 operateCheck(onlyCheckRisk) 步骤，也不带 sequenceNo。
+  if (d.kind === 'iot'){
+    state.auth.sequenceNo = '';
+    state.auth.ticket = '';
+    state.auth.constID = '';
+    return sendCommand(d, Number(kind), {});
+  }
+
+  await precheckAndRun(d, Number(kind));
+}
+
+async function sendAction(d, action){
+  const label = {cancelClear: '撤销清除', removeWearable: '移除穿戴设备', close: '关机'}[action] || action;
+  // 官方这三条都「先直接打接口，403 再走二次验证」：
+  //   pc-FindPhone-Share-Index-vue.js:menuOperate
+  //     r = "cancelClear"===o ? cancelClear() : "removeWearable"===o ? removeWearable()
+  //         : "close"===o ? operateClosePhone() : operateCheck(cmdType)
+  //     0 === code ? openDialog : 403 === code ? UPDATE_CHECK_AUTH_DATA + openAuth
+  // 所以这里不预检，只在 403 时弹验证，验证通过后带 sequenceNo 重试同一动作。
+  const statusMsg = {408: '撤销失败，数据清除中', 409: '撤销失败，数据已清除'};
+  try {
+    logLine(`POST /api/command action=${action}`);
+    const res = await api('/api/command', {body:{
+      emmcId: d.emmcId, imei: d.imei, action,
+      sequenceNo: state.auth.sequenceNo || ''
+    }});
+    const r = res.data || {};
+    if (r.code === 0){ toast(`「${label}」已下发`); logLine(`${label} 成功`); return; }
+    if (r.code === 403){
+      const data = r.data || {};
+      applyAuthData(data);
+      state.auth.pending = {mode: 'action', dev: d, action};
+      openAuthDialog(data);
+      return;
+    }
+    toast(statusMsg[r.code] || r.msg || `${label}失败 code ${r.code}`, true);
+  } catch(e){ toast(`${label}失败：` + e.message, true); }
+}
+
+$('btnLockDo').onclick = async ()=>{
+  const d = state.current;
+  if (!d) return;
+  const tel = $('lockTel').value.trim();
+  const msg = $('lockMsg').value.trim() || '手机已丢失，请拨打电话联系我';
+  closeModal('modalLock');
+  await precheckAndRun(d, 4, {returnTel: tel, returnMsg: msg});
+};
+
+// 把 403 响应里的验证要素写进 state.auth（precheck 和「直接打接口后 403」共用）
+function applyAuthData(data){
+  state.auth.sequenceNo = data.sequenceNo || '';
+  state.auth.needIdentity = !!data.needIdentityVerification;
+  state.auth.needSlider = !!data.needSliderVerification;
+  state.auth.supportTypes = data.supportIdentityVerificationType ?? 0;
+}
+
+async function precheckAndRun(d, cmdType, extra){
+  try {
+    logLine(`POST /findphone/operate cmdType=${cmdType} onlyCheckRisk=true`);
+    const res = await api('/api/precheck', {body:{
+      emmcId: d.emmcId, imei: d.imei, cmdType
+    }});
+    const code = res.data.code;
+    const data = res.data.data || {};
+    logLine(`预检返回 code=${code}` + (code === 403
+      ? `，needIdentityVerification=${data.needIdentityVerification} needSliderVerification=${data.needSliderVerification} sequenceNo=${data.sequenceNo}`
+      : ''));
+
+    if (code === 0){
+      await sendCommand(d, cmdType, extra || {});
+    } else if (code === 403){
+      applyAuthData(data);
+      state.auth.pending = {mode:'command', dev:d, cmdType, extra: extra || {}};
+      openAuthDialog(data);
+    } else {
+      toast(res.data.msg || ('预检失败 code ' + code), true);
+    }
+  } catch(e){ toast('预检失败：' + e.message, true); }
+}
+
+async function sendCommand(d, cmdType, extra, ticket, constID){
+  try {
+    logLine(`POST /findphone/operate cmdType=${cmdType}` + (extra && Object.keys(extra).length
+      ? ' ' + JSON.stringify(extra) : ''));
+    const res = await api('/api/command', {body:{
+      emmcId: d.emmcId, imei: d.imei,
+      cmdType: cmdType === 'close' ? 0 : cmdType,
+      sequenceNo: state.auth.sequenceNo || '',
+      ticket: ticket || state.auth.ticket || '',
+      constID: constID || state.auth.constID || '',
+      extra: extra || {}
+    }});
+    const r = res.data || {};
+    // 关机走 /findphone/closeDevice，但它同样可能返回 403（官方 Authdialog 有
+    // executeCloseDevice 分支），所以三种指令都要处理验证。
+    if (r.code === 403){
+      const data = r.data || {};
+      applyAuthData(data);
+      state.auth.pending = {mode:'command', dev:d, cmdType, extra: extra || {}};
+      openAuthDialog(data);
+      return;
+    }
+    if (r.code !== 0){
+      toast(r.msg || ('指令失败 code ' + r.code), true);
+      return;
+    }
+    if (cmdType === 'close'){
+      toast('关机指令已下发'); logLine('关机成功');
+    } else {
+      toast(`「${r.cmdName}」已下发（cmdId ${r.cmdId ?? '-'}）`);
+      logLine(`指令成功 cmdId=${r.cmdId} kind=${r.kind}`);
+    }
+  } catch(e){ toast('指令失败：' + e.message, true); }
+}
+
+async function loadPictures(d){
+  try {
+    logLine('POST /findphone/pictures');
+    const res = await api(`/api/pictures?emmcId=${encodeURIComponent(d.emmcId)}&imei=${encodeURIComponent(d.imei||'')}`);
+    const pics = (res.data.data || {}).pictures || [];
+    logLine(`远程照片 ${pics.length} 张`);
+    if (!pics.length){ toast('没有远程照片'); return; }
+    const w = window.open('', '_blank');
+    w.document.write('<title>远程拍照</title><body style="background:#111;color:#ddd;font-family:sans-serif;margin:0;padding:16px">'
+      + '<h3>远程拍照（' + pics.length + '）</h3>'
+      + pics.map(p=>{
+          const url = typeof p === 'string' ? p : (p.url || p.picUrl || p.image || '');
+          return `<div style="margin-bottom:14px"><img src="${url}" style="max-width:100%;border-radius:8px"><div style="font-size:12px;color:#888">${url}</div></div>`;
+        }).join('')
+      + '</body>');
+  } catch(e){ toast('照片获取失败：' + e.message, true); }
+}
+
+async function loadCommands(d){
+  try {
+    logLine('POST /findphone/commands');
+    const res = await api(`/api/commands?emmcId=${encodeURIComponent(d.emmcId)}&imei=${encodeURIComponent(d.imei||'')}`);
+    logLine('指令记录 → ' + JSON.stringify(res.data.data || res.data).slice(0, 1200));
+    toast('指令记录已输出到日志');
+  } catch(e){ toast('指令记录获取失败：' + e.message, true); }
+}
+
+/* ------------------------------------------------------------------ *
+ * 上线提醒（在线通知）
+ * ------------------------------------------------------------------ */
+function remindQuery(){
+  const d = state.current;
+  if (!d) return '';
+  return `emmcId=${encodeURIComponent(d.emmcId)}&imei=${encodeURIComponent(d.imei||'')}`;
+}
+
+async function refreshRemind(){
+  const d = state.current;
+  if (!d){ toast('请先选择设备', true); return; }
+  try {
+    logLine('POST /findphone/latestRemindInfo');
+    const res = await api('/api/remind?' + remindQuery());
+    const p = (res.data && res.data.data) || {};
+    const on = Number(p.remind) === 1;
+    $('remindOn').checked = on;
+    $('remindState').textContent = on ? '已开启' : '未开启';
+    const contact = p.contactInformation || '';
+    const type = Number(p.contactType) === 1 ? '邮箱' : '手机号';
+    $('remindInfo').textContent = contact
+      ? `联系人：${contact}（${type}）`
+      : '联系人：未设置';
+    if (contact && !$('remindContact').value) $('remindContact').value = contact;
+    logLine(`提醒状态 remind=${p.remind} contact=${contact || '-'}`);
+  } catch(e){
+    $('remindState').textContent = '读取失败';
+    logLine('提醒状态读取失败：' + e.message);
+  }
+}
+
+$('btnRemindRefresh').onclick = ()=> refreshRemind();
+
+// 开关是异步链路（updateRemind → operate → closeRemind），
+// 快速连点会让旧响应覆盖新状态，这里用序号保证只有最后一次生效。
+let remindSeq = 0;
+
+$('remindOn').onchange = async ()=>{
+  const d = state.current;
+  if (!d) return;
+  const my = ++remindSeq;
+  const want = $('remindOn').checked;
+  try {
+    if (want){
+      const contact = $('remindContact').value.trim();
+      if (!contact){ toast('请先填写通知手机号或邮箱', true); $('remindOn').checked = false; return; }
+      const isMail = contact.includes('@');
+      logLine('POST /findphone/iot|family|updateRemind');
+      const up = await api('/api/remind/update', {body:{
+        emmcId: d.emmcId, imei: d.imei,
+        contactInformation: contact,
+        contactType: isMail ? 1 : 0,
+        nationCode: isMail ? '' : '86',
+      }});
+      if (my !== remindSeq) return;
+      if ((up.data || {}).code !== 0){ toast((up.data||{}).msg || '设置联系人失败', true); $('remindOn').checked = false; return; }
+      logLine('POST /findphone/operate cmdType=17（开启上线提醒）');
+      const op = await api('/api/command', {body:{
+        emmcId: d.emmcId, imei: d.imei, cmdType: 17, extra: {}
+      }});
+      if (my !== remindSeq) return;
+      const r = op.data || {};
+      if (r.code === 0){
+        toast('上线提醒已开启');
+        $('remindState').textContent = '已开启';
+      } else {
+        toast(r.msg || `开启失败 code ${r.code}`, true);
+        $('remindOn').checked = false;
+      }
+    } else {
+      logLine('POST /findphone/closeRemind');
+      const c = await api('/api/remind/close', {body:{emmcId: d.emmcId, imei: d.imei}});
+      if (my !== remindSeq) return;
+      if ((c.data || {}).code === 0){
+        toast('上线提醒已关闭');
+        $('remindState').textContent = '未开启';
+      } else {
+        toast((c.data||{}).msg || '关闭失败', true);
+        $('remindOn').checked = true;
+      }
+    }
+  } catch(e){ if (my === remindSeq) toast('操作失败：' + e.message, true); }
+};
+
+$('btnRemindSave').onclick = async ()=>{
+  const d = state.current;
+  if (!d){ toast('请先选择设备', true); return; }
+  const contact = $('remindContact').value.trim();
+  if (!contact){ toast('请填写通知手机号或邮箱', true); return; }
+  const isMail = contact.includes('@');
+  try {
+    logLine('POST /findphone/updateRemind');
+    const up = await api('/api/remind/update', {body:{
+      emmcId: d.emmcId, imei: d.imei,
+      contactInformation: contact,
+      contactType: isMail ? 1 : 0,
+      nationCode: isMail ? '' : '86',
+    }});
+    const r = up.data || {};
+    if (r.code === 0){ toast('联系人已保存'); $('remindInfo').textContent = `联系人：${contact}（${isMail?'邮箱':'手机号'}）`; }
+    else toast(r.msg || '保存失败', true);
+  } catch(e){ toast('保存失败：' + e.message, true); }
+};
+
+/* ------------------------------------------------------------------ *
+ * 二次验证
+ * ------------------------------------------------------------------ */
+function openAuthDialog(data){
+  const needSlider = !!data.needSliderVerification;
+  const needIdentity = !!data.needIdentityVerification;
+  const types = data.supportIdentityVerificationType ?? 0;
+
+  state.auth.ticket = '';
+  state.auth.constID = '';
+  state.auth.sliderNo = '';
+
+  $('authTip').textContent = needIdentity
+    ? '该操作涉及隐私，需要完成身份验证。'
+    : (needSlider ? '需要先完成滑块验证。' : '需要验证。');
+
+  const parts = [];
+  if (needSlider){
+    parts.push(`
+      <div class="dx" id="authDxBox" style="margin:0 0 12px">
+        <div class="dx-head">
+          <b>拖动完成滑块</b>
+          <span class="mini" id="authDxState">加载中…</span>
+        </div>
+        <div id="authCaptcha" style="min-height:150px;display:flex;align-items:center;justify-content:center"></div>
+      </div>`);
+  }
+  if (needIdentity){
+    // 官方 Authdialog 的 watch（pc-FindPhone-components-Authdialog-vue.js）：
+    //   watch: { "checkAuthData.supportIdentityVerificationType": handler(t){
+    //     this.selectType = t ? "account" : (phonenum ? "phonenum" : "email") }
+    // 即 supportIdentityVerificationType 非 0 时强制只允许「账号密码」，
+    // 不给验证码入口（后端只认密码）。照抄这个分支。
+    const onlyPassword = !!types;
+    parts.push(`
+      <label>验证方式</label>
+      <select id="authType">
+        ${onlyPassword ? '' : '<option value="1">手机号验证码</option><option value="2">邮箱验证码</option>'}
+        <option value="0">账号密码</option>
+      </select>
+      <label id="codeLabel">${onlyPassword ? '账号密码' : '验证码'}</label>
+      <input id="authCode" type="${onlyPassword ? 'password' : 'text'}"
+             placeholder="${onlyPassword ? '登录密码' : '6 位验证码'}" autocomplete="one-time-code">
+      <div style="margin-top:8px">
+        <button id="btnSendCode" class="ghost"${onlyPassword ? ' style="display:none"' : ''}>发送验证码</button>
+      </div>`);
+  }
+  if (!needSlider && !needIdentity){
+    parts.push('<div class="mini">服务端未要求验证，可直接提交。</div>');
+  }
+  $('authForm').innerHTML = parts.join('');
+  openModal('modalAuth');
+
+  if (needSlider) mountAuthCaptcha();
+
+  const typeSel = $('authType');
+  if (typeSel){
+    typeSel.onchange = ()=>{
+      const v = typeSel.value;
+      $('codeLabel').textContent = v === '0' ? '账号密码' : '验证码';
+      $('authCode').placeholder = v === '0' ? '登录密码' : '6 位验证码';
+      $('authCode').type = v === '0' ? 'password' : 'text';
+      const b = $('btnSendCode');
+      if (b) b.style.display = v === '0' ? 'none' : '';
+    };
+  }
+
+  const sendBtn = $('btnSendCode');
+  if (sendBtn){
+    sendBtn.onclick = async ()=>{
+      const t = Number(($('authType') || {}).value || 1);
+      try {
+        logLine(`POST /findphone/sendVerifyCodeV2 accountType=${t}`);
+        const res = await api('/api/auth/sendcode', {body:{
+          sequenceNo: state.auth.sequenceNo, accountType: t
+        }});
+        logLine('发送验证码 → ' + JSON.stringify(res.data).slice(0, 400));
+        toast(res.data && res.data.code === 0 ? '验证码已发送' : '发送失败', res.data && res.data.code !== 0);
+      } catch(e){ toast('发送失败：' + e.message, true); }
+    };
+  }
+}
+
+/* 二次验证内嵌顶象滑块：getSdkUrl → 拖动 → verify → checkRisk */
+async function mountAuthCaptcha(){
+  const box = $('authCaptcha');
+  const st = $('authDxState');
+  if (!box) return;
+  box.innerHTML = '';
+  try {
+    const seq = (crypto.randomUUID ? crypto.randomUUID() :
+      'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c=>{
+        const r = Math.random()*16|0; return (c==='x'?r:(r&3|8)).toString(16);
+      }));
+    state.auth.sliderNo = seq;
+    logLine(`POST /findphone/captcha/getSdkUrl sequenceNo=${seq}`);
+    const meta = await api('/api/auth/captcha/sdk', {body:{sequenceNo: seq}});
+    // 后端返回 { data: { sequenceNo, data: <接口 data>, raw } }，其中 data.url
+    // 是官方那段 JSON 字符串（含 sdkUrl / sdkParams / randomNum），已被解析成对象
+    const payload = (meta.data || {}).data || {};
+    const info = (payload.url && typeof payload.url === 'object') ? payload.url : payload;
+    const sdkUrl = info.sdkUrl || payload.sdkUrl ||
+      'https://captcha.vivo.com.cn/dx-captcha/sdk/dingxiang-sdk.js';
+    const sdkParams = info.sdkParams || payload.sdkParams || info;
+    if (!sdkParams || !sdkParams.appId){
+      throw new Error('getSdkUrl 未返回 sdkParams');
+    }
+    // 优先用本地缓存的 SDK，避免 CDN/风控域被墙或超时
+    const localSdk = 'vendor/dingxiang-sdk.js';
+    const useLocal = await fetch(localSdk, {method:'HEAD'}).then(r=> r.ok).catch(()=> false);
+    const finalUrl = useLocal ? localSdk : sdkUrl;
+
+    if (!window.VivoCaptcha) await loadScript(finalUrl, 'dxsdk-auth', 25000);
+    st.textContent = '请拖动滑块';
+
+    const cap = new window.VivoCaptcha(sdkParams, {
+      element: 'authCaptcha',
+      language: 'cn',
+      verifySuccess: async (token)=>{
+        try {
+          st.textContent = '校验中…';
+          const cid = (()=>{ try { return cap.constId(); } catch(e){ return ''; } })();
+          state.auth.ticket = String(token);
+          state.auth.constID = String(cid || '');
+          logLine(`POST /findphone/captcha/verify ticket=${String(token).slice(0,10)}… constID=${cid}`);
+          const v = await api('/api/auth/captcha/verify', {body:{
+            sequenceNo: seq, ticket: state.auth.ticket, constID: state.auth.constID
+          }});
+          logLine('verify → ' + JSON.stringify(v.data).slice(0, 300));
+          const r = await api('/api/auth/captcha/risk', {body:{sliderNo: seq}});
+          const risk = ((r.data || {}).data || {}).riskLevel;
+          logLine(`checkRisk → riskLevel=${risk}`);
+          try { cap.hide(); } catch(e){}
+          st.textContent = '滑块已通过' + (risk !== undefined ? `（riskLevel ${risk}）` : '');
+          toast('滑块通过');
+        } catch(e){
+          st.textContent = '校验失败';
+          toast('滑块校验失败：' + e.message, true);
+        }
+      },
+      loadSdkFail: (e)=>{ st.textContent = 'SDK 加载失败'; },
+      loadSdkSuccess: ()=>{ st.textContent = '请拖动滑块'; },
+    });
+    cap.show();
+  } catch(e){
+    st.textContent = '初始化失败';
+    logLine('滑块初始化失败：' + e.message);
+    box.innerHTML = '<div class="mini">滑块初始化失败：' + escapeHtml(e.message) +
+      '<br>可改用手机号/邮箱验证码完成验证。</div>';
+  }
+}
+
+// 二次验证通过后重放原操作：指令（operate / closeDevice）或特殊动作（cancelClear/removeWearable）
+async function resumePending(pending, ticket, constID){
+  state.auth.pending = null;
+  if (!pending) return;
+  if (pending.mode === 'action') return sendAction(pending.dev, pending.action);
+  return sendCommand(pending.dev, pending.cmdType, pending.extra, ticket, constID);
+}
+
+$('btnAuthSubmit').onclick = async ()=>{
+  const pending = state.auth.pending;
+  const typeSel = $('authType');
+  const type = typeSel ? Number(typeSel.value) : 1;
+  const codeInput = $('authCode');
+  const code = codeInput ? codeInput.value.trim() : '';
+  const sliderMode = !typeSel && state.auth.needSlider;
+
+  // 纯滑块场景：滑块通过后直接重新执行原操作
+  if (sliderMode){
+    if (!state.auth.ticket){ toast('请先拖动滑块完成验证', true); return; }
+    closeModal('modalAuth');
+    await resumePending(pending, state.auth.ticket, state.auth.constID);
+    return;
+  }
+
+  // 403 但服务端没要求任何验证要素（needIdentity/needSlider 都为 false）：
+  // 官方此时也是直接重放，不需要用户输入。
+  if (!typeSel && !state.auth.needIdentity){
+    closeModal('modalAuth');
+    await resumePending(pending, state.auth.ticket, state.auth.constID);
+    return;
+  }
+
+  if (!code){ toast('请填写验证码或密码', true); return; }
+
+  try {
+    let res;
+    const dev = pending ? pending.dev : null;
+    const pack = {
+      sequenceNo: state.auth.sequenceNo,
+      ticket: state.auth.ticket || '',
+      constID: state.auth.constID || '',
+      emmcId: dev ? dev.emmcId : '',
+      imei: dev ? dev.imei : '',
+    };
+    if (type === 0){
+      logLine(`POST /findphone/${dev && dev.kind === 'family' ? 'family/checkPassword' : 'checkPasswordV2'}（密码按 MD5 提交）`);
+      res = await api('/api/auth/password', {body:{...pack, password: code}});
+    } else {
+      logLine(`POST /findphone/checkVerifyCodeV2 accountType=${type}`);
+      res = await api('/api/auth/verifycode', {body:{...pack, verifyCode: code, accountType: type}});
+    }
+    const d = res.data;
+    if (d.code === 0){
+      closeModal('modalAuth');
+      toast('验证通过');
+      await resumePending(pending, state.auth.ticket, state.auth.constID);
+    } else {
+      toast(d.msg || ('验证失败 code ' + d.code), true);
+    }
+  } catch(e){ toast('验证失败：' + e.message, true); }
+};
+
+/* ------------------------------------------------------------------ *
+ * 启动
+ * ------------------------------------------------------------------ */
+initMap();
+applyPaneVisibility();
+refreshStatus();
+setInterval(()=>{ if (state.logged) refreshDevices(); }, 45000);
+</script>
+</body>
+</html>

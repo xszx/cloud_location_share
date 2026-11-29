@@ -1,0 +1,5 @@
+flask>=3.0
+requests>=2.31
+pycryptodome>=3.19
+playwright>=1.40
+qrcode>=7.4

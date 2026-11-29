@@ -1,0 +1,7 @@
+*.pyc
+*.apk
+*.zip
+tmp
+work
+app/data
+__pycache__

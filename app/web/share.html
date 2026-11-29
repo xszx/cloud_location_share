@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>位置共享 · 精简版</title>
+<link rel="stylesheet" href="/vendor/leaflet.css">
+<style>
+  :root{
+    --bg:#0f1216; --panel:#161b22; --panel2:#1c232c; --line:#2a3340;
+    --fg:#e6edf3; --dim:#8b98a5; --accent:#3d8bfd; --accent2:#2ea043; --warn:#d29922;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{
+    font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;
+    background:var(--bg); color:var(--fg); display:flex; flex-direction:column;
+    padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  }
+  header{
+    display:flex; align-items:center; gap:10px; padding:12px 14px;
+    background:var(--panel); border-bottom:1px solid var(--line); flex:0 0 auto;
+  }
+  header .t{font-weight:600}
+  header .t span{color:var(--accent)}
+  .grow{flex:1 1 auto}
+  .chip{
+    font-size:12px; padding:2px 9px; border-radius:10px; background:var(--panel2);
+    border:1px solid var(--line); color:var(--dim);
+  }
+  .chip.on{color:#7ee787; border-color:#2a4a33; background:#12261a}
+  .chip.off{color:#ffb3ae; border-color:#5a2b28; background:#2a1514}
+  button{
+    font:inherit; cursor:pointer; color:var(--fg); background:var(--panel2);
+    border:1px solid var(--line); border-radius:8px; padding:9px 14px;
+  }
+  button.primary{background:var(--accent); border-color:var(--accent); color:#fff}
+  button.ghost{background:transparent}
+  button:disabled{opacity:.5; cursor:not-allowed}
+  main{flex:1 1 auto; display:flex; flex-direction:column; min-height:0}
+  .bar{
+    display:flex; gap:8px; align-items:center; padding:10px 14px;
+    background:var(--panel); border-bottom:1px solid var(--line); flex-wrap:wrap;
+  }
+  .bar select, .bar input{
+    font:inherit; color:var(--fg); background:#0d1117; border:1px solid var(--line);
+    border-radius:8px; padding:8px 10px; min-width:0; flex:1 1 180px;
+  }
+  .bar .btn-refresh{flex:0 0 auto; white-space:nowrap}
+  .bar .auto{flex:0 0 auto; white-space:nowrap}
+  @media (max-width:430px){
+    .bar select{flex:1 1 100%; order:-1}
+  }
+  #map{flex:1 1 auto; min-height:260px; background:#1b2430}
+  .info{
+    background:var(--panel); border-top:1px solid var(--line); padding:12px 14px;
+    display:grid; gap:6px; flex:0 0 auto;
+  }
+  .info .addr{font-size:16px; font-weight:600; word-break:break-all}
+  .info .meta{font-size:12px; color:var(--dim); display:flex; gap:10px; flex-wrap:wrap}
+  .info .reason{font-size:13px; color:var(--warn)}
+  .acts{display:flex; gap:8px; margin-top:4px}
+  .acts button{flex:1 1 0}
+  .skeleton{
+    position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    background:rgba(15,18,22,.72); font-size:13px; color:var(--dim); z-index:500;
+  }
+  .wrap{position:relative; flex:1 1 auto; display:flex; min-height:0}
+  .toast{
+    position:fixed; left:50%; bottom:calc(24px + env(safe-area-inset-bottom));
+    transform:translateX(-50%); background:#1f2733; border:1px solid var(--line);
+    padding:9px 16px; border-radius:8px; font-size:13px; z-index:9999;
+    opacity:0; pointer-events:none; transition:.2s; max-width:88vw;
+  }
+  .toast.show{opacity:1}
+  .toast.err{border-color:#5a2b28; color:#ffb3ae}
+  a.link{color:var(--accent); font-size:12px}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="t">位置<span>共享</span></div>
+  <div class="grow"></div>
+  <span id="onlineChip" class="chip">—</span>
+    <span id="sourceChip" class="chip">—</span>
+</header>
+
+<main>
+  <div class="bar">
+    <select id="sourceSel" title="位置来源"></select>
+    <select id="targetSel" title="选择成员"></select>
+	
+	<!--label class="chip auto" style="display:flex;align-items:center;gap:6px;cursor:pointer"-->
+    <label class="chip auto" style="display:none;align-items:center;gap:6px;cursor:pointer">
+      <input type="checkbox" id="autoRefresh" style="width:auto;margin:0">
+      自动
+    </label>
+  </div>
+
+  <div class="wrap">
+    <div id="map"></div>
+    <div id="loading" class="skeleton">正在读取位置…</div>
+  </div>
+
+  <div class="info">
+    <div class="addr" id="addr">—</div>
+    <div class="meta">
+      <span id="refreshTime">尚未刷新</span>
+      <span id="onlineText">—</span>
+    </div>
+    <div class="reason" id="reason" hidden></div>
+    <div class="acts">
+      <button id="btnAmap" class="primary" disabled>用高德打开</button>
+      <button id="btnRefreshNow" class="ghost btn-refresh">刷新位置</button>
+    </div>
+    <div class="meta">
+      <span>坐标系：高德（GCJ02）· <a class="link" href="/">返回查找设备</a></span>
+    </div>
+  </div>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script src="/vendor/leaflet.js"></script>
+<script>
+/* ------------------------------------------------------------------ *
+ * 精简共享页
+ *   ?source=<LocationSource.key>&id=<目标 id>
+ * 只依赖后端的三个接口：
+ *   GET /api/share/sources   有哪些位置来源
+ *   GET /api/share/targets   来源下的成员
+ *   GET /api/share/location  某个成员的当前位置（后端已换算成 GCJ02）
+ * 以后接小米 / OPPO 只要在后端注册一个新的 LocationSource，
+ * 这一页不用改（来源在下拉框里选）。
+ * ------------------------------------------------------------------ */
+const $ = (id) => document.getElementById(id);
+const qs = new URLSearchParams(location.search);
+const state = {
+  source: qs.get('source') || '',
+  target: qs.get('id') || '',
+  singleTarget: Boolean(qs.get('source') && qs.get('id')),
+  targets: [],
+  loc: null,
+  map: null, marker: null,
+  timer: null,
+  auto: false,
+};
+
+function toast(msg, isErr){
+  const el = $('toast');
+  el.textContent = msg;
+  el.className = 'toast show' + (isErr ? ' err' : '');
+  clearTimeout(el._t);
+  el._t = setTimeout(()=>{ el.className = 'toast'; }, 2600);
+}
+
+async function api(path){
+  const r = await fetch(path);
+  const d = await r.json().catch(()=>({ok:false, msg:'响应不是 JSON'}));
+  if (!r.ok || d.ok === false) throw new Error(d.msg || ('HTTP ' + r.status));
+  return d.data;
+}
+
+function initMap(){
+  if (state.map) return;
+  state.map = L.map('map', {center:[39.9042, 116.4074], zoom:14, zoomControl:true});
+  L.tileLayer('https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}', {
+    subdomains:'1234', maxZoom:18, attribution:'&copy; 高德地图'
+  }).addTo(state.map);
+}
+
+function drawPoint(loc){
+  initMap();
+  const ll = [loc.gcj.latitude, loc.gcj.longitude];
+  if (state.marker) state.map.removeLayer(state.marker);
+  state.marker = L.circleMarker(ll, {
+    radius:10, color:'#fff', weight:2,
+    fillColor: loc.online ? '#3d8bfd' : '#d29922', fillOpacity:1
+  }).addTo(state.map);
+  state.marker.bindPopup(
+    `<b>${loc.locationDesc || '位置'}</b><br>${fmtTime(loc.time) || '—'}`
+  ).openPopup();
+  state.map.setView(ll, Math.max(state.map.getZoom(), 15));
+}
+
+function fmtTime(ms){
+  if (!ms) return '';
+  const d = new Date(Number(ms));
+  if (isNaN(d.getTime())) return '';
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} `
+    + `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function renderTargets(){
+  const sel = $('targetSel');
+  if (!state.targets.length){
+    sel.innerHTML = '<option value="">没有可分享的成员</option>';
+    return;
+  }
+  sel.innerHTML = state.targets.map(t=>
+    `<option value="${escapeAttr(t.id)}">${escapeAttr(t.name)}${t.subtitle ? ' · ' + escapeAttr(t.subtitle) : ''}</option>`
+  ).join('');
+  if (!state.target) state.target = state.targets[0].id;
+  sel.value = state.target;
+}
+
+function escapeAttr(s){
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c=>({
+    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+  })[c]);
+}
+
+function renderLocation(loc){
+  const addr = $('addr'), reason = $('reason');
+  $('refreshTime').textContent = '刷新于 ' + fmtTime(loc.refreshTime);
+  $('onlineText').textContent = loc.onlineText || '—';
+  const chip = $('onlineChip');
+  chip.textContent = loc.onlineText || '—';
+  chip.className = 'chip ' + (loc.online ? 'on' : 'off');
+  $('btnAmap').disabled = !loc.hasLocation;
+  if (loc.hasLocation){
+    addr.textContent = loc.locationDesc || `${loc.longitude}, ${loc.latitude}`;
+    reason.hidden = true;
+    drawPoint(loc);
+  } else {
+    addr.textContent = '暂无位置';
+    reason.textContent = loc.reason || '对方暂未共享位置';
+    reason.hidden = false;
+  }
+}
+
+async function loadLocation(showLoading){
+  if (!state.target) return;
+  const refreshButton = $('btnRefreshNow');
+  if (showLoading && refreshButton){
+    refreshButton.disabled = true;
+    refreshButton.textContent = '刷新中…';
+  }
+  if (showLoading) $('loading').style.display = 'flex';
+  try {
+    const loc = await api('/api/share/location?source=' + encodeURIComponent(state.source)
+      + '&id=' + encodeURIComponent(state.target));
+    state.loc = loc;
+    renderLocation(loc);
+  } catch(e){
+    toast('位置读取失败：' + e.message, true);
+  } finally {
+    $('loading').style.display = 'none';
+    if (showLoading && refreshButton){
+      refreshButton.disabled = false;
+      refreshButton.textContent = '刷新位置';
+    }
+  }
+}
+
+async function loadTargets(){
+  try {
+    const d = await api('/api/share/targets?source=' + encodeURIComponent(state.source));
+    state.source = d.source.key;
+    state.targets = d.targets || [];
+    $('sourceChip').textContent = d.source.label;
+    renderTargets();
+    if (!state.targets.length){
+      $('loading').style.display = 'none';
+      $('addr').textContent = '没有可分享的对象';
+      $('reason').textContent = '这个来源下没有成员或设备（账号未开通 / 没有设备）';
+      $('reason').hidden = false;
+      $('btnAmap').disabled = true;
+      $('onlineChip').className = 'chip';
+      $('onlineChip').textContent = '—';
+      $('onlineText').textContent = '—';
+      return;
+    }
+    await loadLocation(true);
+  } catch(e){
+    $('loading').style.display = 'none';
+    $('loading').textContent = '读取失败：' + e.message;
+    $('addr').textContent = '读取失败';
+    $('reason').textContent = e.message;
+    $('reason').hidden = false;
+    $('btnAmap').disabled = true;
+    toast('成员列表读取失败：' + e.message, true);
+  }
+}
+
+/* 来源下拉：vivo 家人共享 / 查找设备 …（后端注册了新来源这里自动出现） */
+async function loadSources(){
+  try {
+    const d = await api('/api/share/sources');
+    const list = d.sources || [];
+    if (!list.length) return;
+    if (!state.source) state.source = d.default || list[0].key;
+    const sel = $('sourceSel');
+    sel.innerHTML = list.map(s=>
+      `<option value="${escapeAttr(s.key)}">${escapeAttr(s.label)}</option>`
+    ).join('');
+    sel.value = state.source;
+  } catch(e){ /* 来源接口不可用时按默认 source 走 */ }
+}
+
+$('targetSel').onchange = ()=>{
+  if (state.singleTarget) return;
+  state.target = $('targetSel').value;
+  const u = new URL(location.href);
+  u.searchParams.set('source', state.source);
+  u.searchParams.set('id', state.target);
+  history.replaceState(null, '', u.toString());
+  loadLocation(true);
+};
+
+$('sourceSel').onchange = ()=>{
+  if (state.singleTarget) return;
+  state.source = $('sourceSel').value;
+  state.target = '';
+  const u = new URL(location.href);
+  u.searchParams.set('source', state.source);
+  u.searchParams.delete('id');
+  history.replaceState(null, '', u.toString());
+  loadTargets();
+};
+
+$('btnRefreshNow').onclick = ()=> loadLocation(true);
+
+$('btnAmap').onclick = ()=>{
+  if (state.loc && state.loc.amapUrl){
+    const loc = state.loc;
+    const query = new URLSearchParams({
+      sourceApplication:'vivo-find-local',
+      poiname:loc.target && loc.target.name || '位置',
+      lat:String(loc.gcj.latitude),
+      lon:String(loc.gcj.longitude),
+      dev:'0'
+    });
+    const intentUrl = 'intent://viewMap?' + query.toString()
+      + '#Intent;scheme=androidamap;package=com.autonavi.minimap;end';
+    let leftPage = false;
+    const trackVisibility = ()=>{
+      if (document.visibilityState === 'hidden') leftPage = true;
+    };
+    document.addEventListener('visibilitychange', trackVisibility);
+    location.href = intentUrl;
+    window.setTimeout(()=>{
+      document.removeEventListener('visibilitychange', trackVisibility);
+      if (!leftPage && document.visibilityState === 'visible'){
+        window.open(loc.amapUrl, '_blank', 'noopener');
+      }
+    }, 15000);
+  }
+};
+
+$('autoRefresh').onchange = ()=>{
+  state.auto = $('autoRefresh').checked;
+  clearInterval(state.timer);
+  state.timer = null;
+  if (state.auto) state.timer = setInterval(()=> loadLocation(false), 30000);
+};
+
+/* 切回前台时刷一次（手机锁屏后 timer 会被节流） */
+document.addEventListener('visibilitychange', ()=>{
+  if (!document.hidden && state.auto) loadLocation(false);
+});
+
+initMap();
+if (state.singleTarget){
+  $('sourceSel').hidden = true;
+  $('targetSel').hidden = true;
+  $('sourceChip').hidden = true;
+  $('addr').textContent = qs.get('name') || '正在读取位置…';
+  loadLocation(true);
+} else {
+  loadSources().then(loadTargets);
+}
+</script>
+</body>
+</html>
