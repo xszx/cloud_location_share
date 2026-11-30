@@ -3,142 +3,94 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>位置共享 · 精简版</title>
+<title>位置共享</title>
 <link rel="stylesheet" href="/vendor/leaflet.css">
+<link rel="stylesheet" href="/ui.css">
 <style>
-  :root{
-    --bg:#0f1216; --panel:#161b22; --panel2:#1c232c; --line:#2a3340;
-    --fg:#e6edf3; --dim:#8b98a5; --accent:#3d8bfd; --accent2:#2ea043; --warn:#d29922;
+  body{display:flex;flex-direction:column;padding:var(--safe-t) 0 var(--safe-b)}
+  header{display:flex;align-items:center;gap:10px;padding:12px 20px;flex:0 0 auto}
+  header .t{font-weight:600;font-size:16px}header .t span{color:var(--accent)}
+  main{flex:1 1 auto;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:20px;padding:4px 20px 20px}
+  .wrap{position:relative;min-height:0;border-radius:var(--r);overflow:hidden;box-shadow:var(--raise)}
+  #map{position:absolute;inset:0;background:#222a36}
+  .skeleton{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(28,33,43,.78);font-size:13px;color:var(--dim);z-index:500}
+  .side{display:flex;flex-direction:column;gap:16px;align-self:start}
+  .selectors{display:grid;gap:12px}
+  .addr{font-size:17px;font-weight:600;word-break:break-all}
+  .meta{font-size:12px;color:var(--dim);display:flex;gap:10px;flex-wrap:wrap;margin-top:6px}
+  .reason{font-size:13px;color:var(--warn);margin-top:8px}
+  .acts{display:grid;gap:12px;margin-top:16px}.acts button{width:100%;min-height:44px}
+  a.link{font-size:12px}
+  .drawer-grab{display:none}
+  .addr{display:block}
+  .location{font-size:12px;color:var(--dim);word-break:break-all;margin-top:6px}
+  .leaflet-container{font-family:inherit}
+  @media(max-width:860px){
+    body{overflow:hidden}
+    header{padding:10px 14px}
+    main{display:flex;flex-direction:column;padding:2px 0 0;gap:0}
+    .wrap{flex:1 1 auto;min-height:0;border-radius:0;box-shadow:none}
+    .side{position:fixed;z-index:700;left:0;right:0;bottom:0;display:block;padding-bottom:var(--safe-b);pointer-events:none}
+    .selectors{display:none}
+    .drawer-card{height:88px;max-height:85dvh;overflow:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:none;-ms-overflow-style:none;border-radius:18px 18px 0 0;padding:8px 16px calc(16px + var(--safe-b));pointer-events:auto;transition:height .22s ease;touch-action:pan-y}
+    .drawer-card::-webkit-scrollbar{display:none}
+    .drawer-card.expanded{border-radius:18px 18px 0 0}
+    .drawer-card:not(.expanded) .location{display:none}
+    .drawer-grab{height:24px;display:flex;align-items:flex-start;justify-content:center;cursor:grab;touch-action:none;user-select:none}
+    .drawer-grab:active{cursor:grabbing}
+    .drawer-grab span{display:block;width:38px;height:4px;border-radius:4px;background:var(--dim);opacity:.75;margin-top:4px}
+    .addr{font-size:16px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .meta{margin-top:5px}
+    .location{margin-top:8px}
   }
-  *{box-sizing:border-box}
-  html,body{height:100%;margin:0}
-  body{
-    font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;
-    background:var(--bg); color:var(--fg); display:flex; flex-direction:column;
-    padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
-  }
-  header{
-    display:flex; align-items:center; gap:10px; padding:12px 14px;
-    background:var(--panel); border-bottom:1px solid var(--line); flex:0 0 auto;
-  }
-  header .t{font-weight:600}
-  header .t span{color:var(--accent)}
-  .grow{flex:1 1 auto}
-  .chip{
-    font-size:12px; padding:2px 9px; border-radius:10px; background:var(--panel2);
-    border:1px solid var(--line); color:var(--dim);
-  }
-  .chip.on{color:#7ee787; border-color:#2a4a33; background:#12261a}
-  .chip.off{color:#ffb3ae; border-color:#5a2b28; background:#2a1514}
-  button{
-    font:inherit; cursor:pointer; color:var(--fg); background:var(--panel2);
-    border:1px solid var(--line); border-radius:8px; padding:9px 14px;
-  }
-  button.primary{background:var(--accent); border-color:var(--accent); color:#fff}
-  button.ghost{background:transparent}
-  button:disabled{opacity:.5; cursor:not-allowed}
-  main{flex:1 1 auto; display:flex; flex-direction:column; min-height:0}
-  .bar{
-    display:flex; gap:8px; align-items:center; padding:10px 14px;
-    background:var(--panel); border-bottom:1px solid var(--line); flex-wrap:wrap;
-  }
-  .bar select, .bar input{
-    font:inherit; color:var(--fg); background:#0d1117; border:1px solid var(--line);
-    border-radius:8px; padding:8px 10px; min-width:0; flex:1 1 180px;
-  }
-  .bar .btn-refresh{flex:0 0 auto; white-space:nowrap}
-  .bar .auto{flex:0 0 auto; white-space:nowrap}
-  @media (max-width:430px){
-    .bar select{flex:1 1 100%; order:-1}
-  }
-  #map{flex:1 1 auto; min-height:260px; background:#1b2430}
-  .info{
-    background:var(--panel); border-top:1px solid var(--line); padding:12px 14px;
-    display:grid; gap:6px; flex:0 0 auto;
-  }
-  .info .addr{font-size:16px; font-weight:600; word-break:break-all}
-  .info .meta{font-size:12px; color:var(--dim); display:flex; gap:10px; flex-wrap:wrap}
-  .info .reason{font-size:13px; color:var(--warn)}
-  .acts{display:flex; gap:8px; margin-top:4px}
-  .acts button{flex:1 1 0}
-  .skeleton{
-    position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
-    background:rgba(15,18,22,.72); font-size:13px; color:var(--dim); z-index:500;
-  }
-  .wrap{position:relative; flex:1 1 auto; display:flex; min-height:0}
-  .toast{
-    position:fixed; left:50%; bottom:calc(24px + env(safe-area-inset-bottom));
-    transform:translateX(-50%); background:#1f2733; border:1px solid var(--line);
-    padding:9px 16px; border-radius:8px; font-size:13px; z-index:9999;
-    opacity:0; pointer-events:none; transition:.2s; max-width:88vw;
-  }
-  .toast.show{opacity:1}
-  .toast.err{border-color:#5a2b28; color:#ffb3ae}
-  a.link{color:var(--accent); font-size:12px}
 </style>
 </head>
 <body>
-
 <header>
   <div class="t">位置<span>共享</span></div>
   <div class="grow"></div>
   <span id="onlineChip" class="chip">—</span>
-    <span id="sourceChip" class="chip">—</span>
+  <span id="sourceChip" class="chip">—</span>
 </header>
-
 <main>
-  <div class="bar">
-    <select id="sourceSel" title="位置来源"></select>
-    <select id="targetSel" title="选择成员"></select>
-	
-	<!--label class="chip auto" style="display:flex;align-items:center;gap:6px;cursor:pointer"-->
-    <label class="chip auto" style="display:none;align-items:center;gap:6px;cursor:pointer">
-      <input type="checkbox" id="autoRefresh" style="width:auto;margin:0">
-      自动
-    </label>
-  </div>
-
   <div class="wrap">
     <div id="map"></div>
     <div id="loading" class="skeleton">正在读取位置…</div>
   </div>
-
-  <div class="info">
-    <div class="addr" id="addr">—</div>
-    <div class="meta">
-      <span id="refreshTime">尚未刷新</span>
-      <span id="onlineText">—</span>
+  <div class="side">
+    <div class="selectors" id="selectors">
+      <select id="sourceSel" title="位置来源"></select>
+      <select id="targetSel" title="选择成员"></select>
+      <label class="chip auto" style="display:none"><input type="checkbox" id="autoRefresh">自动</label>
     </div>
-    <div class="reason" id="reason" hidden></div>
-    <div class="acts">
-      <button id="btnAmap" class="primary" disabled>用高德打开</button>
-      <button id="btnRefreshNow" class="ghost btn-refresh">刷新位置</button>
-    </div>
-    <div class="meta">
-      <span>坐标系：高德（GCJ02）· <a class="link" href="/">返回查找设备</a></span>
+    <div class="card drawer-card" id="drawerCard">
+      <div class="drawer-grab" id="drawerGrab" aria-label="拖动展开或收起位置详情" role="button" tabindex="0" aria-expanded="false"><span></span></div>
+      <div class="addr" id="addr">—</div>
+      <div class="meta"><span id="refreshTime">尚未刷新</span><span id="onlineText">—</span></div>
+      <div class="location" id="locationDesc"></div>
+      <div class="reason" id="reason" hidden></div>
+      <div class="acts">
+        <button id="btnAmap" class="primary" disabled>用高德打开</button>
+        <button id="btnRefreshNow">刷新位置</button>
+      </div>
+      <div class="meta"><span>坐标系：高德（GCJ02）· <a class="link" href="/">返回查找设备</a></span></div>
     </div>
   </div>
 </main>
-
 <div class="toast" id="toast"></div>
 
 <script src="/vendor/leaflet.js"></script>
 <script>
 /* ------------------------------------------------------------------ *
- * 精简共享页
- *   ?source=<LocationSource.key>&id=<目标 id>
- * 只依赖后端的三个接口：
- *   GET /api/share/sources   有哪些位置来源
- *   GET /api/share/targets   来源下的成员
- *   GET /api/share/location  某个成员的当前位置（后端已换算成 GCJ02）
- * 以后接小米 / OPPO 只要在后端注册一个新的 LocationSource，
- * 这一页不用改（来源在下拉框里选）。
+ * 精简共享页按服务端签发的 UUID 读取授权对象集合；页面不枚举用户账户或成员列表。
  * ------------------------------------------------------------------ */
 const $ = (id) => document.getElementById(id);
 const qs = new URLSearchParams(location.search);
 const state = {
   source: qs.get('source') || '',
   target: qs.get('id') || '',
+  uuid: qs.get('uuid') || '',
+  selectedSharedIndex: 0,
   singleTarget: Boolean(qs.get('source') && qs.get('id')),
   targets: [],
   loc: null,
@@ -146,6 +98,58 @@ const state = {
   timer: null,
   auto: false,
 };
+
+const drawer = { open:false, startY:0, startHeight:0, dragging:false };
+
+function setDrawerOpen(open){
+  const card=$('drawerCard'), grab=$('drawerGrab');
+  if(!card || !window.matchMedia('(max-width: 860px)').matches)return;
+  drawer.open=open;
+  card.classList.toggle('expanded',open);
+  grab.setAttribute('aria-expanded',String(open));
+  const peek=88, max=Math.min(window.innerHeight*.85,window.visualViewport?.height*.85||window.innerHeight*.85);
+  card.style.height=(open?Math.min(card.scrollHeight,max):peek)+'px';
+}
+
+function initDrawer(){
+  const grab=$('drawerGrab'), card=$('drawerCard');
+  if(!grab || !card)return;
+  grab.addEventListener('pointerdown',e=>{
+    if(!window.matchMedia('(max-width: 860px)').matches)return;
+    drawer.startY=e.clientY;
+    drawer.startHeight=card.getBoundingClientRect().height;
+    drawer.dragging=true;
+    card.style.transition='none';
+    grab.setPointerCapture(e.pointerId);
+  });
+  grab.addEventListener('pointermove',e=>{
+    if(!drawer.dragging)return;
+    const max=Math.min(window.innerHeight*.85,window.visualViewport?.height*.85||window.innerHeight*.85);
+    const height=Math.max(88,Math.min(max,drawer.startHeight+drawer.startY-e.clientY));
+    card.style.height=height+'px';
+  });
+  const finishDrag=e=>{
+    if(!drawer.dragging)return;
+    drawer.dragging=false;
+    card.style.transition='';
+    const delta=drawer.startY-e.clientY;
+    const height=card.getBoundingClientRect().height;
+    const max=Math.min(window.innerHeight*.85,window.visualViewport?.height*.85||window.innerHeight*.85);
+    if(Math.abs(delta)>12)setDrawerOpen(delta>0 && (height>150 || delta>48));
+    else setDrawerOpen(!drawer.open);
+    if(drawer.open && height>=max-2)card.style.height=max+'px';
+  };
+  grab.addEventListener('pointerup',finishDrag);
+  grab.addEventListener('pointercancel',finishDrag);
+  grab.addEventListener('keydown',e=>{
+    if(e.key==='Enter'||e.key===' '){e.preventDefault();setDrawerOpen(!drawer.open)}
+  });
+  window.addEventListener('resize',()=>{
+    if(window.matchMedia('(max-width: 860px)').matches)setDrawerOpen(drawer.open);
+    else { card.style.height=''; card.classList.remove('expanded'); grab.setAttribute('aria-expanded','false'); drawer.open=false; }
+  });
+  setDrawerOpen(false);
+}
 
 function toast(msg, isErr){
   const el = $('toast');
@@ -179,9 +183,13 @@ function drawPoint(loc){
     fillColor: loc.online ? '#3d8bfd' : '#d29922', fillOpacity:1
   }).addTo(state.map);
   state.marker.bindPopup(
-    `<b>${loc.locationDesc || '位置'}</b><br>${fmtTime(loc.time) || '—'}`
+    `<b>${escapeAttr(getLabelName(loc))}</b><br>${fmtTime(loc.time) || '—'}`
   ).openPopup();
   state.map.setView(ll, Math.max(state.map.getZoom(), 15));
+}
+
+function getLabelName(loc){
+  return loc && loc.target && loc.target.name || loc && loc.label || '位置';
 }
 
 function fmtTime(ms){
@@ -214,6 +222,8 @@ function escapeAttr(s){
 
 function renderLocation(loc){
   const addr = $('addr'), reason = $('reason');
+  addr.textContent = getLabelName(loc);
+  $('locationDesc').textContent = loc.locationDesc || '';
   $('refreshTime').textContent = '刷新于 ' + fmtTime(loc.refreshTime);
   $('onlineText').textContent = loc.onlineText || '—';
   const chip = $('onlineChip');
@@ -221,17 +231,18 @@ function renderLocation(loc){
   chip.className = 'chip ' + (loc.online ? 'on' : 'off');
   $('btnAmap').disabled = !loc.hasLocation;
   if (loc.hasLocation){
-    addr.textContent = loc.locationDesc || `${loc.longitude}, ${loc.latitude}`;
     reason.hidden = true;
     drawPoint(loc);
   } else {
-    addr.textContent = '暂无位置';
+    $('locationDesc').textContent = '';
     reason.textContent = loc.reason || '对方暂未共享位置';
     reason.hidden = false;
   }
+  setDrawerOpen(drawer.open);
 }
 
 async function loadLocation(showLoading){
+  if (state.uuid) return loadUuidShare(showLoading);
   if (!state.target) return;
   const refreshButton = $('btnRefreshNow');
   if (showLoading && refreshButton){
@@ -255,6 +266,43 @@ async function loadLocation(showLoading){
   }
 }
 
+function showSharedTarget(index){
+  const item=state.targets[index];
+  if(!item)return;
+  state.selectedSharedIndex=index;
+  const loc=Object.assign({},item.location||{});
+  loc.target=Object.assign({},loc.target||{},{name:item.name});
+  state.loc=loc;
+  renderLocation(loc);
+  if(!loc.hasLocation)toast(item.error||loc.reason||'暂无位置',true);
+}
+
+async function loadUuidShare(showLoading){
+  if(showLoading)$('loading').style.display='flex';
+  try{
+    const data=await api('/api/public/share/'+encodeURIComponent(state.uuid));
+    state.targets=data.targets||[];
+    $('sourceSel').hidden=true;
+    $('sourceChip').hidden=true;
+    if(!state.targets.length)throw new Error('分享链接已失效或没有可显示的位置');
+    if(state.targets.length===1){
+      $('targetSel').hidden=true;
+    }else{
+      $('targetSel').hidden=false;
+      $('targetSel').innerHTML=state.targets.map((x,i)=>`<option value="${i}">${escapeAttr(x.name||('位置 '+(i+1)))}</option>`).join('');
+      $('targetSel').value=String(state.selectedSharedIndex);
+    }
+    showSharedTarget(Math.min(state.selectedSharedIndex,state.targets.length-1));
+  }catch(e){
+    $('addr').textContent='分享链接不可用';
+    $('locationDesc').textContent='';
+    $('reason').textContent=e.message;
+    $('reason').hidden=false;
+    $('btnAmap').disabled=true;
+    toast(e.message,true);
+  }finally{$('loading').style.display='none'}
+}
+
 async function loadTargets(){
   try {
     const d = await api('/api/share/targets?source=' + encodeURIComponent(state.source));
@@ -265,6 +313,7 @@ async function loadTargets(){
     if (!state.targets.length){
       $('loading').style.display = 'none';
       $('addr').textContent = '没有可分享的对象';
+      $('locationDesc').textContent = '';
       $('reason').textContent = '这个来源下没有成员或设备（账号未开通 / 没有设备）';
       $('reason').hidden = false;
       $('btnAmap').disabled = true;
@@ -278,6 +327,7 @@ async function loadTargets(){
     $('loading').style.display = 'none';
     $('loading').textContent = '读取失败：' + e.message;
     $('addr').textContent = '读取失败';
+    $('locationDesc').textContent = '';
     $('reason').textContent = e.message;
     $('reason').hidden = false;
     $('btnAmap').disabled = true;
@@ -301,6 +351,7 @@ async function loadSources(){
 }
 
 $('targetSel').onchange = ()=>{
+  if(state.uuid){showSharedTarget(Number($('targetSel').value));return}
   if (state.singleTarget) return;
   state.target = $('targetSel').value;
   const u = new URL(location.href);
@@ -363,14 +414,21 @@ document.addEventListener('visibilitychange', ()=>{
 });
 
 initMap();
-if (state.singleTarget){
-  $('sourceSel').hidden = true;
-  $('targetSel').hidden = true;
-  $('sourceChip').hidden = true;
-  $('addr').textContent = qs.get('name') || '正在读取位置…';
-  loadLocation(true);
+initDrawer();
+if(state.uuid){
+  $('sourceSel').hidden=true;
+  $('sourceChip').hidden=true;
+  $('targetSel').hidden=true;
+  loadUuidShare(true);
 } else {
-  loadSources().then(loadTargets);
+  $('sourceSel').hidden=true;
+  $('sourceChip').hidden=true;
+  $('targetSel').hidden=true;
+  $('loading').style.display='none';
+  $('addr').textContent='分享链接无效';
+  $('reason').textContent='请使用带 UUID 的位置共享链接';
+  $('reason').hidden=false;
+  $('btnAmap').disabled=true;
 }
 </script>
 </body>

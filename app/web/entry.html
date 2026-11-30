@@ -3,47 +3,80 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>进入查找设备</title>
+<title>登录查找设备</title>
+<link rel="stylesheet" href="/ui.css">
 <style>
-  :root{color-scheme:dark;--bg:#101419;--panel:#191f27;--line:#303a46;--fg:#e6edf3;--dim:#9aa7b4;--accent:#3988f5;--error:#ff9d93}
-  *{box-sizing:border-box}
-  body{min-height:100vh;margin:0;display:grid;place-items:center;padding:20px;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}
-  main{width:min(380px,100%);padding:24px;background:var(--panel);border:1px solid var(--line);border-radius:8px}
-  h1{margin:0 0 18px;font-size:20px;font-weight:600}
-  label{display:block;margin-bottom:6px;color:var(--dim);font-size:13px}
-  input,button{width:100%;min-height:42px;border:1px solid var(--line);border-radius:6px;font:inherit}
-  input{padding:8px 10px;background:#0d1117;color:var(--fg)}
-  button{margin-top:12px;background:var(--accent);border-color:var(--accent);color:#fff;cursor:pointer}
-  button:disabled{opacity:.6;cursor:wait}
-  #message{min-height:22px;margin:8px 0 0;color:var(--error);font-size:13px}
+  body{min-height:100vh;display:grid;place-items:center;padding:calc(20px + var(--safe-t)) 20px calc(20px + var(--safe-b))}
+  main{width:min(420px,100%);padding:32px 28px;border-radius:24px;box-shadow:var(--raise);background:var(--bg)}
+  .brand{display:grid;place-items:center;width:64px;height:64px;margin:0 auto 16px;border-radius:20px;box-shadow:var(--raise-s);font-size:28px;color:var(--accent)}
+  h1{margin:0 0 6px;font-size:21px;font-weight:600;text-align:center}
+  .hint{margin:0 0 18px;color:var(--dim);font-size:13px;text-align:center}
+  .field{margin-top:4px}
+  button[type=submit]{width:100%;min-height:46px;margin-top:20px}
+  #message{min-height:22px;margin:12px 0 0;color:var(--danger);font-size:13px;text-align:center}
+  @media(max-width:480px){main{padding:26px 20px}}
 </style>
 </head>
 <body>
 <main>
-  <h1>查找设备</h1>
+  <div class="brand" aria-hidden="true">◎</div>
+  <h1 id="title">登录查找设备</h1>
+  <p class="hint" id="hint">登录后查看并管理你的设备与家人位置</p>
   <form id="entryForm">
-    <label for="password">入口密码</label>
-    <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
-    <button id="submit" type="submit">进入</button>
+    <div class="field"><label for="username">账号</label>
+      <input id="username" name="username" autocomplete="username" value="admin" required autofocus></div>
+    <div class="field"><label for="password">密码</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required></div>
+    <div class="field" id="confirmField" hidden><label for="passwordConfirm">确认密码</label>
+      <input id="passwordConfirm" type="password" autocomplete="new-password"></div>
+    <button id="submit" type="submit" class="primary">登录</button>
     <p id="message" role="alert"></p>
   </form>
 </main>
 <script>
 const form = document.getElementById('entryForm');
 const password = document.getElementById('password');
+const username = document.getElementById('username');
 const button = document.getElementById('submit');
 const message = document.getElementById('message');
+let initializing = false;
+
+async function loadSetupState(){
+  try{
+    const response = await fetch('/api/site/setup-status');
+    const result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.msg || '读取初始化状态失败');
+    if (!result.data.initialized){
+      initializing = true;
+      document.getElementById('title').textContent = '初始化系统账户';
+      document.getElementById('hint').textContent = '首次部署，请设置系统管理员账号与密码。账号默认为 admin。';
+      document.getElementById('hint').hidden = false;
+      document.getElementById('confirmField').hidden = false;
+      document.getElementById('password').autocomplete = 'new-password';
+      document.getElementById('submit').textContent = '创建管理员并进入';
+    } else {
+      document.getElementById('title').textContent = '登录查找设备';
+      document.getElementById('submit').textContent = '进入';
+      document.getElementById('hint').textContent = '登录后查看并管理你的设备与家人位置';
+    }
+  }catch(error){ message.textContent = error.message || '初始化状态读取失败'; }
+}
+
 form.addEventListener('submit', async event => {
   event.preventDefault();
   button.disabled = true;
   message.textContent = '';
   try {
-    const response = await fetch('/api/entry/unlock', {
+    if (initializing && password.value !== document.getElementById('passwordConfirm').value)
+      throw new Error('两次输入的密码不一致');
+    if (initializing && password.value.length < 8)
+      throw new Error('密码至少需要 8 位');
+    const response = await fetch(initializing ? '/api/site/initialize' : '/api/site/login', {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({password:password.value})
+      body:JSON.stringify({username:username.value,password:password.value})
     });
     const result = await response.json();
-    if (!response.ok || !result.ok) throw new Error(result.msg || '验证失败');
+    if (!response.ok || !result.ok) throw new Error(result.msg || '登录失败');
     location.assign(result.data.redirect || '/console');
   } catch (error) {
     message.textContent = error.message || '验证失败';
@@ -52,6 +85,7 @@ form.addEventListener('submit', async event => {
     button.disabled = false;
   }
 });
+loadSetupState();
 </script>
 </body>
 </html>

@@ -16,7 +16,7 @@ import time
 import traceback
 from typing import Any, Dict, List, Optional
 
-STATE: Dict[str, Any] = {
+_STATE_TEMPLATE: Dict[str, Any] = {
     "running": False,
     "step": "idle",       # idle | launching | waiting | saving | done | error
     "message": "",
@@ -25,7 +25,8 @@ STATE: Dict[str, Any] = {
     "cookies": [],
 }
 _LOCK = threading.Lock()
-_THREAD: Optional[threading.Thread] = None
+_STATES: Dict[str, Dict[str, Any]] = {"default": dict(_STATE_TEMPLATE)}
+_THREADS: Dict[str, threading.Thread] = {}
 
 WANTED = (
     "vivo_yun_csrftoken",
@@ -39,14 +40,14 @@ AUTHORIZE_URL = (
 )
 
 
-def state() -> Dict[str, Any]:
+def state(state_key: str = "default") -> Dict[str, Any]:
     with _LOCK:
-        return json.loads(json.dumps(STATE))
+        return json.loads(json.dumps(_STATES.get(state_key, _STATE_TEMPLATE)))
 
 
-def _set(**kw) -> None:
+def _set(state_key: str = "default", **kw) -> None:
     with _LOCK:
-        STATE.update(kw)
+        _STATES.setdefault(state_key, dict(_STATE_TEMPLATE)).update(kw)
 
 
 def _collect(ctx) -> List[Dict[str, Any]]:
@@ -73,13 +74,13 @@ def _has_login(cookies: List[Dict[str, Any]]) -> bool:
     return "vivo_yun_csrftoken" in names or "vivo_account_cookie_iqoo_vivotoken" in names
 
 
-def _worker(headless: bool, timeout_sec: int, profile_dir: str) -> None:
+def _worker(state_key: str, headless: bool, timeout_sec: int, profile_dir: str, session_file: str) -> None:
     try:
         from playwright.sync_api import sync_playwright
 
         import vivo_find
 
-        _set(step="launching", message="正在启动浏览器…", started_at=time.time())
+        _set(state_key, step="launching", message="正在启动浏览器…", started_at=time.time())
         with sync_playwright() as p:
             # 用持久化 profile，避免每次都被识别为全新设备
             ctx = p.chromium.launch_persistent_context(
@@ -91,7 +92,7 @@ def _worker(headless: bool, timeout_sec: int, profile_dir: str) -> None:
                 args=["--disable-blink-features=AutomationControlled"],
             )
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
-            _set(step="waiting", message="请在浏览器窗口里完成登录（含滑块/扫码）")
+            _set(state_key, step="waiting", message="请在浏览器窗口里完成登录（含滑块/扫码）")
             try:
                 page.goto(AUTHORIZE_URL, wait_until="domcontentloaded", timeout=60000)
             except Exception:
@@ -115,9 +116,10 @@ def _worker(headless: bool, timeout_sec: int, profile_dir: str) -> None:
                         break
                 time.sleep(1.0)
 
-            _set(step="saving", message="正在保存会话…")
+            _set(state_key, step="saving", message="正在保存会话…")
             if not _has_login(last):
                 _set(
+                    state_key,
                     step="error",
                     message="超时未检测到登录 Cookie。请重试，或在浏览器里完成登录后再点一次。",
                     finished_at=time.time(),
@@ -128,9 +130,10 @@ def _worker(headless: bool, timeout_sec: int, profile_dir: str) -> None:
                     pass
                 return
 
-            vivo_find.SESSION.save(last, source="playwright")
+            vivo_find.Session(session_file=session_file, load=False).save(last, source="playwright")
             names = [c["name"] for c in last]
             _set(
+                state_key,
                 step="done",
                 message="登录成功，会话已保存（%d 条 Cookie）" % len(last),
                 cookies=names,
@@ -142,6 +145,7 @@ def _worker(headless: bool, timeout_sec: int, profile_dir: str) -> None:
                 pass
     except Exception as exc:  # noqa: BLE001
         _set(
+            state_key,
             step="error",
             message="浏览器登录失败：%s" % exc,
             finished_at=time.time(),
@@ -149,15 +153,16 @@ def _worker(headless: bool, timeout_sec: int, profile_dir: str) -> None:
         traceback.print_exc()
     finally:
         time.sleep(0.2)
-        _set(running=False)
+        _set(state_key, running=False)
 
 
-def start(headless: bool = False, timeout_sec: int = 300, profile_dir: str = "") -> Dict[str, Any]:
-    global _THREAD
+def start(headless: bool = False, timeout_sec: int = 300, profile_dir: str = "",
+          session_file: str = "", state_key: str = "default") -> Dict[str, Any]:
     with _LOCK:
-        if STATE["running"]:
-            return state()
-        STATE.update(
+        current = _STATES.setdefault(state_key, dict(_STATE_TEMPLATE))
+        if current["running"]:
+            return json.loads(json.dumps(current))
+        current.update(
             {
                 "running": True,
                 "step": "launching",
@@ -172,11 +177,17 @@ def start(headless: bool = False, timeout_sec: int = 300, profile_dir: str = "")
         "data",
         "chrome-profile",
     )
-    _THREAD = threading.Thread(
-        target=_worker, args=(headless, timeout_sec, profile_dir), daemon=True
+    session_file = session_file or __import__("os").path.join(
+        __import__("os").path.dirname(__import__("os").path.abspath(__file__)),
+        "data", "session.json",
     )
-    _THREAD.start()
-    return state()
+    thread = threading.Thread(
+        target=_worker, args=(state_key, headless, timeout_sec, profile_dir, session_file), daemon=True
+    )
+    with _LOCK:
+        _THREADS[state_key] = thread
+    thread.start()
+    return state(state_key)
 
 
 if __name__ == "__main__":

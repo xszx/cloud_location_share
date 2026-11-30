@@ -4,7 +4,7 @@ vivo 云服务 · 查找设备 复刻（后端）
 
 启动：
     python app.py
-然后浏览器打开 http://127.0.0.1:8099/，输入入口密码后进入 /console
+然后浏览器打开 http://127.0.0.1:8099/，使用系统账户登录后进入 /console
 
 接口一览（全部转调 vivo_find.VivoFind）：
     GET  /api/status                 会话状态
@@ -64,7 +64,6 @@ vivo 云服务 · 查找设备 复刻（后端）
 from __future__ import annotations
 
 import json
-import hmac
 import os
 import sys
 import threading
@@ -74,7 +73,7 @@ import uuid
 from typing import Any, Dict
 from urllib.parse import urlencode
 
-from flask import Flask, jsonify, redirect, request, send_from_directory, session
+from flask import Flask, g, jsonify, make_response, redirect, request, send_from_directory, session
 
 import login_browser
 import mock_api
@@ -82,6 +81,7 @@ import share_link
 import vivo_find
 import vivo_passport
 import vivo_share
+import tenant_store
 from vivo_find import ApiError, SESSION, VivoFind
 from vivo_share import SHARE
 
@@ -89,10 +89,26 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, "web")
 
 app = Flask(__name__, static_folder=None)
-app.secret_key = os.environ.get("VIVO_ENTRY_SECRET") or os.urandom(32)
-ENTRY_PASSWORD = os.environ.get("VIVO_ENTRY_PASSWORD", "FindPhone@2026")
+app.secret_key = os.environ.get("VIVO_ENTRY_SECRET") or tenant_store.app_secret()
 BROWSER_LOGIN_AVAILABLE = not sys.platform.startswith("linux")
 api = VivoFind()
+
+
+def _migrate_legacy_session():
+    admin_name = os.environ.get("VIVO_ADMIN_USERNAME", "admin").strip() or "admin"
+    admin = tenant_store.user_by_name(admin_name)
+    if not admin or tenant_store.list_accounts(admin["id"]):
+        return
+    legacy = vivo_find.Session()
+    if not legacy.has_login_cookie():
+        return
+    account = tenant_store.ensure_vivo_account(admin["id"])
+    vivo_find.Session(session_file=tenant_store.account_session_path(account["id"]), load=False).save(
+        legacy.cookies, source="legacy-session-migration"
+    )
+
+
+_migrate_legacy_session()
 
 CMD_NAMES = {
     1: "定位",
@@ -136,28 +152,82 @@ def call(fn, *args, **kwargs):
 # --------------------------------------------------------------------------- #
 @app.get("/")
 def index():
-    if session.get("entry_unlocked"):
+    if session.get("site_user_id"):
         return redirect("/console")
     return send_from_directory(WEB, "entry.html")
 
 
-@app.post("/api/entry/unlock")
-def entry_unlock():
+@app.get("/api/site/setup-status")
+def site_setup_status():
+    return ok({"initialized": tenant_store.has_users()})
+
+
+@app.post("/api/site/initialize")
+def site_initialize():
     body = request.get_json(silent=True) or {}
+    username = str(body.get("username") or "").strip()
     password = str(body.get("password") or "")
-    if not hmac.compare_digest(password, ENTRY_PASSWORD):
-        return fail("入口密码错误", 401)
+    if not username or len(username) > 64:
+        return fail("账号不能为空且不能超过 64 个字符")
+    if len(password) < 8:
+        return fail("密码至少需要 8 位")
+    try:
+        user = tenant_store.initialize_admin(username, password)
+    except ValueError as exc:
+        return fail(str(exc), 409)
     session.clear()
-    session["entry_unlocked"] = True
-    return ok({"redirect": "/console"})
+    session["site_user_id"] = user["id"]
+    account = tenant_store.ensure_vivo_account(user["id"])
+    session["active_account_id"] = account["id"]
+    return ok({"redirect": "/console", "user": {"username": user["username"], "role": user["role"]}})
+
+
+@app.post("/api/site/login")
+def site_login():
+    body = request.get_json(silent=True) or {}
+    user = tenant_store.authenticate((body.get("username") or "").strip(),
+                                     str(body.get("password") or ""))
+    if not user:
+        return fail("账号或密码错误", 401)
+    session.clear()
+    session["site_user_id"] = user["id"]
+    account = tenant_store.ensure_vivo_account(user["id"])
+    session["active_account_id"] = account["id"]
+    return ok({"redirect": "/console", "user": {"username": user["username"], "role": user["role"]}})
+
+
+@app.post("/api/site/logout")
+def site_logout():
+    session.clear()
+    return ok({"redirect": "/"})
+
+
+@app.get("/api/site/me")
+def site_me():
+    user = getattr(g, "user", None)
+    return ok({"username": user["username"], "role": user["role"]})
 
 
 @app.get("/console")
 @app.get("/index.html")
 def console():
-    if not session.get("entry_unlocked"):
+    user = getattr(g, "user", None)
+    if not user:
         return redirect("/")
-    return send_from_directory(WEB, "index.html")
+    with open(os.path.join(WEB, "index.html"), "r", encoding="utf-8") as fh:
+        page = fh.read()
+    admin = ('<button id="btnWholeAdmin" class="ghost" onclick="location.href=\'/admin\'">整站管理</button>'
+             if user["role"] == "admin" else "")
+    return make_response(page.replace("<!-- SERVER_ADMIN_ACTION -->", admin))
+
+
+@app.get("/admin")
+@app.get("/admin.html")
+def admin_page():
+    user = getattr(g, "user", None)
+    if not user or user["role"] != "admin":
+        return redirect("/console" if user else "/")
+    return send_from_directory(WEB, "admin.html")
 
 
 @app.get("/<path:name>")
@@ -186,6 +256,8 @@ def status():
             info["account_code"] = d.get("code")
     return ok(info, logged=logged, note=note,
               browserLoginAvailable=BROWSER_LOGIN_AVAILABLE,
+              user={"id": g.user["id"], "username": g.user["username"], "role": g.user["role"]},
+              activeAccountId=session.get("active_account_id"),
               base=vivo_find.BASE, origin=vivo_find.ORIGIN)
 
 
@@ -196,13 +268,19 @@ def login_start():
     body = request.get_json(silent=True) or {}
     headless = bool(body.get("headless", False))
     timeout = int(body.get("timeout", 300))
-    st = login_browser.start(headless=headless, timeout_sec=timeout)
+    account = tenant_store.get_account(g.user["id"], session.get("active_account_id", ""))
+    if not account or account["provider"] != "vivo":
+        return fail("请先选择一个 vivo 账户", 400)
+    profile = os.path.join(os.path.dirname(tenant_store.account_session_path(account["id"])), "chrome-profile")
+    st = login_browser.start(headless=headless, timeout_sec=timeout, profile_dir=profile,
+                             session_file=tenant_store.account_session_path(account["id"]),
+                             state_key=account["id"])
     return ok(st)
 
 
 @app.get("/api/login/state")
 def login_state():
-    st = login_browser.state()
+    st = login_browser.state(session.get("active_account_id", "default"))
     if st.get("step") == "done":
         SESSION.load()
     return ok(st)
@@ -251,12 +329,19 @@ def authorize_url():
 # passport HTTP 登录（密码 / 短信 + 顶象滑块 ticket）
 # --------------------------------------------------------------------------- #
 _passport_lock = threading.Lock()
-_passport_client = vivo_passport.PassportClient()
+_passport_clients: Dict[str, Any] = {}
+
+
+def _passport_client():
+    account_id = session.get("active_account_id", "default")
+    if account_id not in _passport_clients:
+        _passport_clients[account_id] = vivo_passport.PassportClient()
+    return _passport_clients[account_id]
 
 
 def _passport_apply(result: Dict[str, Any]):
     """登录成功后把 Cookie 落到本地会话，并回写查询结果"""
-    fin = _passport_client.finish(result)
+    fin = _passport_client().finish(result)
     if fin.get("cookies"):
         SESSION.save(fin["cookies"], source="passport-http")
     acct = api.query_account()
@@ -280,7 +365,7 @@ def passport_login():
     if not account or not password:
         return fail("请填写账号和密码")
     with _passport_lock:
-        res = _passport_client.login_password(
+        res = _passport_client().login_password(
             account,
             password,
             area_code=body.get("areaCode") or "86",
@@ -308,7 +393,7 @@ def passport_sms_send():
     if not phone:
         return fail("请填写手机号")
     with _passport_lock:
-        res = _passport_client.sms_send(
+        res = _passport_client().sms_send(
             phone,
             area_code=body.get("areaCode") or "86",
             ticket=body.get("ticket") or "",
@@ -334,7 +419,7 @@ def passport_sms_login():
     if not phone or not code:
         return fail("请填写手机号和验证码")
     with _passport_lock:
-        res = _passport_client.sms_login(
+        res = _passport_client().sms_login(
             phone,
             code,
             area_code=body.get("areaCode") or "86",
@@ -369,9 +454,8 @@ def passport_captcha():
 
 @app.post("/api/passport/reset")
 def passport_reset():
-    global _passport_client
     with _passport_lock:
-        _passport_client = vivo_passport.PassportClient()
+        _passport_clients[session.get("active_account_id", "default")] = vivo_passport.PassportClient()
     return ok({"reset": True})
 
 
@@ -1232,10 +1316,468 @@ def meta():
     return ok({"cmdNames": CMD_NAMES})
 
 
+def _session_for_account(account: Dict[str, Any]):
+    if account.get("provider") == "vivo":
+        active = vivo_find.Session(session_file=tenant_store.account_session_path(account["id"]))
+    else:
+        active = vivo_find.Session(load=False)
+    _, active.proxy_url = tenant_store.next_proxy()
+    return active
+
+
+def _require_admin():
+    if getattr(g, "user", {}).get("role") != "admin":
+        return fail("需要管理员权限", 403)
+    return None
+
+
+@app.get("/api/accounts")
+def tenant_accounts():
+    rows = []
+    for account in tenant_store.list_accounts(g.user["id"]):
+        row = {k: v for k, v in account.items() if k != "cookie_text"}
+        row["active"] = account["id"] == session.get("active_account_id")
+        row.update(_account_summary(account))
+        rows.append(row)
+    return ok({"accounts": rows})
+
+
+def _account_summary(account: Dict[str, Any]) -> Dict[str, Any]:
+    summary = {"deviceCount": 0, "familyCount": 0, "cookieCount": 0,
+               "savedAt": None, "remainingDays": 0, "supportsAutoRefresh": False}
+    if account["provider"] != "vivo":
+        summary["cookieCount"] = len([x for x in account.get("cookie_text", "").split(";") if "=" in x])
+        summary["savedAt"] = account.get("session_saved_at") or None
+        if summary["savedAt"]:
+            summary["remainingDays"] = max(0, int(30 - (time.time() - summary["savedAt"]) / 86400))
+        return summary
+    if DEMO:
+        cfg = mock_api.load_config()
+        summary["deviceCount"] = len(cfg.get("devices") or [])
+        summary["familyCount"] = len(cfg.get("familyMembers") or [])
+        return summary
+    active = _session_for_account(account)
+    snap = active.snapshot()
+    summary.update({"cookieCount": snap["count"], "savedAt": active.saved_at,
+                    "cookieNames": snap["names"]})
+    if active.saved_at:
+        summary["remainingDays"] = max(0, int(30 - (time.time() - active.saved_at) / 86400))
+    if not snap["has_login_cookie"]:
+        return summary
+    token = vivo_find.use_session_for_request(active)
+    try:
+        obj, err = call(api.devices, 0)
+        if not err:
+            summary["deviceCount"] = len(flatten_devices((obj or {}).get("data") or {}))
+        contacts, err = call(SHARE.contacts)
+        if not err and (contacts or {}).get("code") in (0, None):
+            summary["familyCount"] = len(vivo_share.normalize_members((contacts or {}).get("data") or {}))
+    finally:
+        vivo_find.reset_request_session(token)
+    return summary
+
+
+@app.post("/api/accounts")
+def add_tenant_account():
+    body = request.get_json(silent=True) or {}
+    provider = (body.get("provider") or "").strip().lower()
+    cookie_text = (body.get("cookie") or "").strip()
+    if provider not in ("vivo", "xiaomi") or not cookie_text:
+        return fail("请选择平台并填写 Cookie")
+    try:
+        account = tenant_store.create_account(
+            g.user["id"], provider, body.get("displayName") or provider,
+            body.get("loginHint") or "", cookie_text if provider == "xiaomi" else "",
+        )
+        if provider == "vivo":
+            active = vivo_find.Session(session_file=tenant_store.account_session_path(account["id"]))
+            count = active.importer(cookie_text)
+            if not count:
+                tenant_store.delete_account(g.user["id"], account["id"])
+                return fail("没有解析到有效 Cookie")
+        if provider == "vivo":
+            session["active_account_id"] = account["id"]
+        return ok({"account": {k: v for k, v in account.items() if k != "cookie_text"}})
+    except Exception as exc:
+        return fail("账户关联失败：%s" % exc)
+
+
+@app.put("/api/accounts/<account_id>")
+def update_tenant_account(account_id: str):
+    account = tenant_store.get_account(g.user["id"], account_id)
+    if not account:
+        return fail("账户不存在", 404)
+    body = request.get_json(silent=True) or {}
+    cookie_text = str(body.get("cookie") or "").strip()
+    if not cookie_text:
+        return fail("请填写新的 Cookie")
+    try:
+        if account["provider"] == "vivo":
+            active = vivo_find.Session(session_file=tenant_store.account_session_path(account_id))
+            if not active.importer(cookie_text):
+                return fail("没有解析到有效 Cookie")
+        tenant_store.update_account_cookie(account_id, cookie_text if account["provider"] == "xiaomi" else "")
+        tenant_store.update_account_profile(
+            g.user["id"], account_id,
+            str(body.get("displayName") or account["display_name"]),
+            str(body.get("loginHint") or account["login_hint"]),
+        )
+        return ok({"updated": True})
+    except Exception as exc:
+        return fail("更新账户失败：%s" % exc)
+
+
+@app.post("/api/accounts/<account_id>/activate")
+def activate_tenant_account(account_id: str):
+    account = tenant_store.get_account(g.user["id"], account_id)
+    if not account:
+        return fail("账户不存在", 404)
+    session["active_account_id"] = account_id
+    return ok({"accountId": account_id})
+
+
+@app.delete("/api/accounts/<account_id>")
+def remove_tenant_account(account_id: str):
+    if not tenant_store.delete_account(g.user["id"], account_id):
+        return fail("账户不存在", 404)
+    if session.get("active_account_id") == account_id:
+        remaining = tenant_store.ensure_vivo_account(g.user["id"])
+        session["active_account_id"] = remaining["id"]
+    return ok({"deleted": True})
+
+
+@app.get("/api/accounts/<account_id>/targets")
+def tenant_account_targets(account_id: str):
+    account = tenant_store.get_account(g.user["id"], account_id)
+    if not account:
+        return fail("账户不存在", 404)
+    if account["provider"] != "vivo":
+        return ok({"targets": [], "message": "该平台的设备接口尚未接入"})
+    source_key = request.args.get("source") or "vivo-device"
+    if source_key not in ("vivo-device", "vivo-family"):
+        return fail("来源与账户平台不匹配")
+    if DEMO:
+        cfg = mock_api.load_config()
+        if source_key == "vivo-family":
+            targets = [{"id": m.get("openid"), "name": m.get("remark") or m.get("nickname") or "家人",
+                        "subtitle": "家庭成员", "online": m.get("onlineStatus") == 2,
+                        "hasLocation": bool((m.get("location") or {}).get("longitude"))}
+                       for m in cfg.get("familyMembers") or []]
+        else:
+            targets = [{"id": d.get("emmcId"), "name": d.get("deviceName") or d.get("model") or d.get("emmcId"),
+                        "subtitle": d.get("model") or "", "online": str(d.get("online")) in ("1", "True"),
+                        "hasLocation": bool((d.get("location") or {}).get("longitude"))}
+                       for d in cfg.get("devices") or []]
+        return ok({"targets": targets, "source": source_key})
+    active = _session_for_account(account)
+    if not active.has_login_cookie():
+        return fail("该账户尚未导入有效 Cookie", 400)
+    token = vivo_find.use_session_for_request(active)
+    try:
+        src = share_link.get(source_key)
+        return ok({"targets": src.targets(), "source": source_key})
+    except Exception as exc:
+        return fail(str(exc))
+    finally:
+        vivo_find.reset_request_session(token)
+
+
+@app.post("/api/account/password")
+def update_site_password():
+    body = request.get_json(silent=True) or {}
+    password = str(body.get("password") or "")
+    if len(password) < 8:
+        return fail("密码至少需要 8 位")
+    tenant_store.change_password(g.user["id"], password)
+    return ok({"changed": True})
+
+
+@app.get("/api/share-links")
+def user_share_links():
+    return ok({"shares": tenant_store.list_shares(g.user["id"])})
+
+
+def _normalize_share_items(user_id: str, items: Any) -> List[Dict[str, Any]]:
+    if not isinstance(items, list) or not items:
+        raise ValueError("至少选择一个分享对象")
+    out = []
+    target_cache: Dict[tuple, set] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError("分享对象无效")
+        account_id = str(item.get("accountId") or "")
+        account = tenant_store.get_account(user_id, account_id)
+        source = str(item.get("source") or "")
+        target_id = str(item.get("id") or "")
+        if not account or account["provider"] != "vivo" or source not in ("vivo-device", "vivo-family") or not target_id:
+            raise ValueError("分享对象无效或不属于当前用户")
+        key = (account_id, source)
+        if key not in target_cache:
+            try:
+                if DEMO:
+                    rows = mock_api.load_config()
+                    if source == "vivo-device":
+                        targets = [{"id": x.get("emmcId")} for x in rows.get("devices") or []]
+                    else:
+                        targets = [{"id": x.get("openid")} for x in rows.get("familyMembers") or []]
+                else:
+                    active = _session_for_account(account)
+                    if not active.has_login_cookie():
+                        raise ValueError("该账户尚未关联有效 Cookie")
+                    token = vivo_find.use_session_for_request(active)
+                    try:
+                        targets = share_link.get(source).targets()
+                    finally:
+                        vivo_find.reset_request_session(token)
+                target_cache[key] = {str(x.get("id") or "") for x in targets}
+            except ValueError:
+                raise
+            except Exception as exc:
+                raise ValueError("无法验证分享对象：%s" % exc)
+        if target_id not in target_cache[key]:
+            raise ValueError("所选对象不属于关联账户，或已不再共享")
+        out.append({"accountId": account_id, "source": source, "id": target_id,
+                    "name": str(item.get("name") or item.get("label") or "位置")[:100]})
+    return out
+
+
+@app.post("/api/share-links")
+def create_user_share_link():
+    body = request.get_json(silent=True) or {}
+    try:
+        items = _normalize_share_items(g.user["id"], body.get("items"))
+        share = tenant_store.create_share(g.user["id"],
+                                          str(body.get("label") or items[0]["name"])[:100], items)
+        return ok({"uuid": share["id"], "url": request.host_url.rstrip("/") + "/share.html?uuid=" + share["id"]})
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@app.post("/api/share-links/<share_id>/reset")
+def reset_user_share_link(share_id: str):
+    share = tenant_store.reset_share(g.user["id"], share_id)
+    if not share:
+        return fail("分享链接不存在", 404)
+    return ok({"uuid": share["id"], "url": request.host_url.rstrip("/") + "/share.html?uuid=" + share["id"]})
+
+
+@app.delete("/api/share-links/<share_id>")
+def delete_user_share_link(share_id: str):
+    if not tenant_store.delete_share(g.user["id"], share_id):
+        return fail("分享链接不存在", 404)
+    return ok({"deleted": True})
+
+
+@app.route("/api/share-groups", methods=["GET", "POST"])
+def user_share_groups():
+    if request.method == "GET":
+        return ok({"groups": tenant_store.list_groups(g.user["id"])})
+    body = request.get_json(silent=True) or {}
+    group_name = str(body.get("name") or "").strip()
+    if not group_name:
+        return fail("请填写分组名称")
+    try:
+        items = _normalize_share_items(g.user["id"], body.get("items"))
+        group = tenant_store.save_group(g.user["id"], str(body.get("id") or ""),
+                                        group_name, items)
+        return ok({"group": group})
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@app.delete("/api/share-groups/<group_id>")
+def delete_user_share_group(group_id: str):
+    if not tenant_store.delete_group(g.user["id"], group_id):
+        return fail("分组不存在", 404)
+    return ok({"deleted": True})
+
+
+@app.post("/api/share-groups/<group_id>/share")
+def share_user_group(group_id: str):
+    group = next((x for x in tenant_store.list_groups(g.user["id"]) if x["id"] == group_id), None)
+    if not group:
+        return fail("分组不存在", 404)
+    share = tenant_store.create_share(g.user["id"], group["name"], group["items"])
+    return ok({"uuid": share["id"], "url": request.host_url.rstrip("/") + "/share.html?uuid=" + share["id"]})
+
+
+@app.get("/api/public/share/<share_id>")
+def public_share_detail(share_id: str):
+    share = tenant_store.public_share(share_id)
+    if not share:
+        return fail("分享链接已失效", 404)
+    results = []
+    for item in share["items"]:
+        account = tenant_store.account_by_id(item["accountId"])
+        if not account or account["provider"] != "vivo":
+            continue
+        if DEMO:
+            cfg = mock_api.load_config()
+            if item["source"] == "vivo-family":
+                raw = next((m for m in cfg.get("familyMembers") or [] if m.get("openid") == item["id"]), None)
+                if not raw:
+                    continue
+                position = raw.get("location") or {}
+                name = item["name"] or raw.get("remark") or raw.get("nickname") or "家人"
+                online = raw.get("onlineStatus") == 2
+                reason = "" if position.get("longitude") else "对方的设备未联网或已关机"
+            else:
+                raw = mock_api.find_device(item["id"])
+                if not raw:
+                    continue
+                position = raw.get("location") or {}
+                name = item["name"] or raw.get("deviceName") or raw.get("model") or item["id"]
+                online = str(raw.get("online")) in ("1", "True")
+                reason = "" if position.get("longitude") else "设备还没有上报位置"
+            lng, lat = position.get("longitude"), position.get("latitude")
+            has = bool(lng and lat)
+            if has:
+                glng, glat = share_link.to_gcj02(float(lng), float(lat), "bd09")
+                gcj = {"longitude": round(glng, 6), "latitude": round(glat, 6), "coordinate": "gcj02"}
+                amap = share_link.amap_url(glng, glat, name, position.get("locationDesc") or "")
+            else:
+                gcj, amap = {}, ""
+            location = {"source": item["source"], "target": {"id": item["id"], "name": name},
+                        "hasLocation": has, "longitude": lng, "latitude": lat, "coordinate": "bd09",
+                        "gcj": gcj, "time": position.get("time"),
+                        "locationDesc": position.get("locationDesc") or "", "online": online,
+                        "onlineText": "在线" if online else "离线", "reason": reason,
+                        "amapUrl": amap, "refreshTime": int(time.time()*1000)}
+            results.append({"id": item["id"], "name": name, "source": item["source"],
+                            "location": location, "error": ""})
+            continue
+        active = _session_for_account(account)
+        token = vivo_find.use_session_for_request(active)
+        try:
+            src = share_link.get(item["source"])
+            location, err = call(src.location, item["id"])
+            results.append({"id": item["id"], "name": item["name"],
+                            "source": item["source"], "location": location or {},
+                            "error": err.msg if err else ""})
+        finally:
+            vivo_find.reset_request_session(token)
+    return ok({"label": share["label"], "targets": results})
+
+
+@app.get("/api/admin/stats")
+def admin_stats():
+    denied = _require_admin()
+    return denied or ok(tenant_store.stats())
+
+
+@app.route("/api/admin/users", methods=["GET", "POST"])
+def admin_users():
+    denied = _require_admin()
+    if denied:
+        return denied
+    if request.method == "GET":
+        return ok({"users": tenant_store.list_users()})
+    body = request.get_json(silent=True) or {}
+    username, password = (body.get("username") or "").strip(), str(body.get("password") or "")
+    if not username or len(password) < 8:
+        return fail("请填写用户名，密码至少 8 位")
+    try:
+        user = tenant_store.create_user(username, password)
+        return ok({"user": {k: user[k] for k in ("id", "username", "role", "enabled", "created_at")}})
+    except Exception:
+        return fail("用户名已存在或账户创建失败")
+
+
+@app.delete("/api/admin/users/<user_id>")
+def admin_delete_user(user_id: str):
+    denied = _require_admin()
+    if denied:
+        return denied
+    if not tenant_store.delete_user(user_id):
+        return fail("用户不存在或不能删除管理员", 404)
+    return ok({"deleted": True})
+
+
+@app.get("/api/admin/accounts")
+def admin_accounts():
+    denied = _require_admin()
+    if denied:
+        return denied
+    return ok({"accounts": [{k: v for k, v in a.items() if k != "cookie_text"}
+                            for a in tenant_store.list_all_accounts()]})
+
+
+@app.route("/api/admin/proxies", methods=["GET", "POST"])
+def admin_proxies():
+    denied = _require_admin()
+    if denied:
+        return denied
+    if request.method == "GET":
+        return ok({"proxies": tenant_store.list_proxies()})
+    body = request.get_json(silent=True) or {}
+    url = str(body.get("url") or "").strip()
+    if not url.startswith(("http://", "https://")):
+        return fail("代理地址必须以 http:// 或 https:// 开头")
+    try:
+        return ok({"proxy": tenant_store.add_proxy(str(body.get("name") or ""), url)})
+    except Exception:
+        return fail("代理地址已存在或添加失败")
+
+
+@app.patch("/api/admin/proxies/<proxy_id>")
+def admin_proxy_toggle(proxy_id: str):
+    denied = _require_admin()
+    if denied:
+        return denied
+    body = request.get_json(silent=True) or {}
+    tenant_store.set_proxy_enabled(proxy_id, bool(body.get("enabled")))
+    return ok({"updated": True})
+
+
+@app.delete("/api/admin/proxies/<proxy_id>")
+def admin_proxy_delete(proxy_id: str):
+    denied = _require_admin()
+    if denied:
+        return denied
+    if not tenant_store.delete_proxy(proxy_id):
+        return fail("代理不存在", 404)
+    return ok({"deleted": True})
+
+
 # --------------------------------------------------------------------------- #
 # 演示模式：--demo 或 VIVO_MOCK=1 时，所有 /api/* 都走本地假数据
 # --------------------------------------------------------------------------- #
 DEMO = mock_api.enabled()
+
+
+@app.before_request
+def _load_tenant_context():
+    path = request.path
+    if (path in ("/", "/entry.html", "/share.html", "/api/site/login",
+                 "/api/site/setup-status", "/api/site/initialize", "/api/share/qr")
+            or path.startswith("/api/public/share/") or path.startswith("/vendor/")):
+        return None
+    user_id = session.get("site_user_id")
+    user = tenant_store.user_by_id(user_id) if user_id else None
+    if not user:
+        session.clear()
+        if path.startswith("/api/"):
+            return fail("请先登录系统", 401)
+        if path in ("/console", "/index.html", "/admin", "/admin.html"):
+            return redirect("/")
+        return None
+    g.user = user
+    account_id = session.get("active_account_id")
+    account = tenant_store.get_account(user["id"], account_id) if account_id else None
+    if not account:
+        account = tenant_store.ensure_vivo_account(user["id"])
+        session["active_account_id"] = account["id"]
+    active = _session_for_account(account)
+    g.active_account = account
+    g.tenant_session_token = vivo_find.use_session_for_request(active)
+    return None
+
+
+@app.teardown_request
+def _reset_tenant_context(_error=None):
+    token = getattr(g, "tenant_session_token", None)
+    if token is not None:
+        vivo_find.reset_request_session(token)
 
 
 @app.before_request
@@ -1287,6 +1829,6 @@ if __name__ == "__main__":
     else:
         print("模式：真实 —— 需要先登录 vivo 账号（页面右上角「登录」）")
     print("入口：" + "http://%s:%d/" % (args.host, args.port))
-    print("入口密码：由 VIVO_ENTRY_PASSWORD 设置；默认 FindPhone@2026")
+    print("首次启动时请在网页设置系统管理员账号与密码（账号默认为 admin）")
     print("=" * 62)
     app.run(host=args.host, port=args.port, debug=False, threaded=True)

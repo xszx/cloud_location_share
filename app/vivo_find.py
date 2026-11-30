@@ -18,6 +18,7 @@ vivo 查找设备（find.vivo.com.cn / webcloud.vivo.com.cn）客户端
 from __future__ import annotations
 
 import base64
+import contextvars
 import hashlib
 import json
 import os
@@ -61,19 +62,23 @@ _COOKIE_KEYS = (
 class Session:
     """保存一份 Cookie 快照，并在请求时构造 requests.Session"""
 
-    def __init__(self) -> None:
+    def __init__(self, session_file: str = SESSION_FILE, load: bool = True,
+                 proxy_url: str = "") -> None:
         self._lock = threading.Lock()
+        self.session_file = session_file
+        self.proxy_url = proxy_url
         self.cookies: List[Dict[str, Any]] = []
         self.saved_at: float = 0.0
         self.source: str = ""
-        self.load()
+        if load:
+            self.load()
 
     # ---------------- 读写 ----------------
     def load(self) -> bool:
-        if not os.path.exists(SESSION_FILE):
+        if not os.path.exists(self.session_file):
             return False
         try:
-            with open(SESSION_FILE, "r", encoding="utf-8") as fh:
+            with open(self.session_file, "r", encoding="utf-8") as fh:
                 raw = json.load(fh)
         except Exception:
             return False
@@ -101,7 +106,8 @@ class Session:
             self.cookies = items
             self.saved_at = time.time()
             self.source = source
-            with open(SESSION_FILE, "w", encoding="utf-8") as fh:
+            os.makedirs(os.path.dirname(self.session_file), exist_ok=True)
+            with open(self.session_file, "w", encoding="utf-8") as fh:
                 json.dump(
                     {"cookies": items, "saved_at": self.saved_at, "source": source},
                     fh,
@@ -191,10 +197,34 @@ class Session:
                 domain=c.get("domain") or ".vivo.com.cn",
                 path=c.get("path") or "/",
             )
+        if self.proxy_url:
+            s.proxies.update({"http": self.proxy_url, "https": self.proxy_url})
         return s
 
 
-SESSION = Session()
+_DEFAULT_SESSION = Session()
+_ACTIVE_SESSION = contextvars.ContextVar("vivo_active_session", default=None)
+
+
+class SessionRouter:
+    """Routes legacy global session references to the current request's account."""
+
+    def _target(self):
+        return _ACTIVE_SESSION.get() or _DEFAULT_SESSION
+
+    def __getattr__(self, name):
+        return getattr(self._target(), name)
+
+
+SESSION = SessionRouter()
+
+
+def use_session_for_request(session: Session):
+    return _ACTIVE_SESSION.set(session)
+
+
+def reset_request_session(token) -> None:
+    _ACTIVE_SESSION.reset(token)
 
 
 # --------------------------------------------------------------------------- #

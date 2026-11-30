@@ -22,7 +22,7 @@ import time
 from typing import Any, Dict, List
 from urllib.parse import urlencode
 
-from flask import jsonify, request
+from flask import g, jsonify, request, session
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data")
@@ -455,8 +455,11 @@ def dispatch():
 
     # ---- 会话 / 登录 ----
     if path == "/api/status":
+        user = getattr(g, "user", {})
         return ok(_status_payload(cfg), logged=True, note="",
                   demo=True, browserLoginAvailable=not sys.platform.startswith("linux"),
+                  user={"id": user.get("id"), "username": user.get("username"), "role": user.get("role")},
+                  activeAccountId=session.get("active_account_id"),
                   base="mock://local", origin="mock://local")
     if path == "/api/login/start":
         if sys.platform.startswith("linux"):

@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>整站管理</title>
+<link rel="stylesheet" href="/ui.css">
+<style>
+  body{height:auto;min-height:100%;display:flex;flex-direction:column}
+  header{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:12px;padding:calc(12px + var(--safe-t)) 24px 12px;background:var(--bg);box-shadow:0 6px 14px rgba(0,0,0,.25)}
+  header strong{font-size:16px}
+  .layout{display:grid;grid-template-columns:200px minmax(0,1fr);gap:24px;width:100%;max-width:1240px;margin:0 auto;padding:24px;flex:1}
+  nav.side{position:sticky;top:84px;align-self:start;display:grid;gap:10px}
+  nav.side a{display:block;padding:11px 16px;border-radius:var(--r-s);color:var(--dim);text-decoration:none;box-shadow:var(--raise-s)}
+  nav.side a:hover,nav.side a.on{color:var(--fg);box-shadow:var(--inset)}
+  main{display:grid;gap:24px;min-width:0}
+  section h2{font-size:16px;margin:0 0 14px}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:16px}
+  .stat{padding:16px;text-align:center}.stat b{font-size:26px;display:block;color:var(--accent)}.stat span{font-size:12px;color:var(--dim)}
+  .form-row{display:grid;grid-template-columns:1fr 1fr auto;gap:12px;margin-bottom:16px}
+  .sub{font-size:14px;margin:22px 0 12px;color:var(--dim)}
+  #toast{display:block}
+  @media(max-width:860px){
+    header{padding:calc(10px + var(--safe-t)) 14px 10px}header .muted{display:none}
+    .layout{grid-template-columns:1fr;padding:14px 14px calc(24px + var(--safe-b));gap:16px}
+    nav.side{position:static;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px}nav.side a{text-align:center;padding:9px 6px;font-size:13px}
+    .form-row{grid-template-columns:1fr}.form-row button{width:100%;min-height:44px}
+    /* 表格 → 卡片列表 */
+    .table-wrap{box-shadow:none;overflow:visible}.table,.table tbody,.table tr,.table td{display:block;width:100%}
+    .table thead{display:none}
+    .table tr{margin-bottom:14px;padding:12px;border-radius:14px;box-shadow:var(--raise-s)}
+    .table td{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border:0;text-align:right;overflow-wrap:anywhere}
+    .table td[data-l]::before{content:attr(data-l);color:var(--dim);flex:0 0 auto;text-align:left}
+    .table td.act{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding-top:10px}.table td.act button{margin:0;min-height:40px}
+    .table td[colspan]{text-align:center;display:block}
+  }
+</style>
+</head>
+<body>
+<header><strong>整站管理</strong><span class="muted">用户、关联账户与上游代理池</span><span class="grow"></span><a class="btn" href="/console">返回应用</a></header>
+<div class="layout">
+  <nav class="side" aria-label="分区"><a href="#sec-stats" class="on">统计</a><a href="#sec-users">账户</a><a href="#sec-proxy">代理池</a></nav>
+  <main>
+    <section id="sec-stats"><h2>系统统计</h2><div id="stats" class="stats"></div></section>
+    <section id="sec-users" class="card">
+      <h2>账户管理</h2>
+      <form id="userForm" class="form-row"><input id="username" placeholder="新用户名" required><input id="password" type="password" placeholder="初始密码（至少 8 位）" required><button class="primary">创建普通账户</button></form>
+      <div class="table-wrap"><table class="table"><thead><tr><th>用户名</th><th>角色</th><th>关联厂商账户</th><th>创建时间</th><th></th></tr></thead><tbody id="users"></tbody></table></div>
+      <h3 class="sub">已关联厂商账户</h3>
+      <div class="table-wrap"><table class="table"><thead><tr><th>用户</th><th>平台</th><th>名称</th><th>登录标识</th><th>关联时间</th></tr></thead><tbody id="accounts"></tbody></table></div>
+    </section>
+    <section id="sec-proxy" class="card">
+      <h2>代理请求池</h2>
+      <form id="proxyForm" class="form-row"><input id="proxyName" placeholder="名称"><input id="proxyUrl" placeholder="http://host:port 或 https://host:port" required><button class="primary">添加代理</button></form>
+      <div class="table-wrap"><table class="table"><thead><tr><th>名称</th><th>代理地址</th><th>状态</th><th>请求计数</th><th>最近使用</th><th></th></tr></thead><tbody id="proxies"></tbody></table></div>
+    </section>
+  </main>
+</div>
+<div id="toast" class="toast"></div>
+<script>
+const $=id=>document.getElementById(id);
+async function api(url,options={}){const r=await fetch(url,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});const d=await r.json();if(!r.ok||d.ok===false)throw Error(d.msg||`HTTP ${r.status}`);return d.data||{}}
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function toast(s){$('toast').textContent=s;$('toast').classList.add('show');setTimeout(()=>$('toast').classList.remove('show'),2200)}
+function date(v){return v?new Date(Number(v)*1000).toLocaleString('zh-CN',{hour12:false}):'—'}
+async function load(){
+ const [stats,users,accounts,proxies]=await Promise.all([api('/api/admin/stats'),api('/api/admin/users'),api('/api/admin/accounts'),api('/api/admin/proxies')]);
+ $('stats').innerHTML=Object.entries(stats).map(([k,v])=>`<div class="stat neo"><b>${v}</b><span>${({users:'用户',accounts:'厂商账户',shares:'分享链接',groups:'分享分组',proxies:'代理节点'})[k]||k}</span></div>`).join('');
+ $('users').innerHTML=users.users.map(u=>`<tr><td data-l="用户名">${esc(u.username)}</td><td data-l="角色">${esc(u.role)}</td><td data-l="关联账户">${u.account_count}</td><td data-l="创建时间">${date(u.created_at)}</td><td class="act">${u.role==='admin'?'':`<button class="danger" data-user="${u.id}">删除</button>`}</td></tr>`).join('')||'<tr><td colspan="5">暂无账户</td></tr>';
+ $('accounts').innerHTML=accounts.accounts.map(a=>`<tr><td data-l="用户">${esc(a.username)}</td><td data-l="平台">${esc(a.provider)}</td><td data-l="名称">${esc(a.display_name)}</td><td data-l="登录标识">${esc(a.login_hint||'—')}</td><td data-l="关联时间">${date(a.created_at)}</td></tr>`).join('')||'<tr><td colspan="5">暂无关联厂商账户</td></tr>';
+ $('proxies').innerHTML=proxies.proxies.map(p=>`<tr><td data-l="名称">${esc(p.name)}</td><td data-l="代理地址">${esc(p.url)}</td><td data-l="状态">${p.enabled?'启用':'停用'}</td><td data-l="请求计数">${p.request_count}</td><td data-l="最近使用">${date(p.last_used)}</td><td class="act"><button data-proxy-toggle="${p.id}" data-enabled="${p.enabled?0:1}">${p.enabled?'停用':'启用'}</button> <button class="danger" data-proxy-delete="${p.id}">删除</button></td></tr>`).join('')||'<tr><td colspan="6">代理池为空</td></tr>';
+}
+$('userForm').onsubmit=async e=>{e.preventDefault();try{await api('/api/admin/users',{method:'POST',body:JSON.stringify({username:$('username').value,password:$('password').value})});e.target.reset();toast('已创建账户');await load()}catch(x){toast(x.message)}};
+$('proxyForm').onsubmit=async e=>{e.preventDefault();try{await api('/api/admin/proxies',{method:'POST',body:JSON.stringify({name:$('proxyName').value,url:$('proxyUrl').value})});e.target.reset();toast('代理已加入请求池');await load()}catch(x){toast(x.message)}};
+document.addEventListener('click',async e=>{const u=e.target.dataset.user,p=e.target.dataset.proxyToggle,d=e.target.dataset.proxyDelete;try{if(u){if(confirm('删除该用户及其账户数据？'))await api('/api/admin/users/'+u,{method:'DELETE'})}else if(p)await api('/api/admin/proxies/'+p,{method:'PATCH',body:JSON.stringify({enabled:e.target.dataset.enabled==='1'})});else if(d){if(confirm('从请求池删除该代理？'))await api('/api/admin/proxies/'+d,{method:'DELETE'})}else return;await load()}catch(x){toast(x.message)}});
+load().catch(e=>toast(e.message));
+</script>
+</body>
+</html>
