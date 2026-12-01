@@ -81,6 +81,11 @@ import share_link
 import vivo_find
 import vivo_passport
 import vivo_share
+import xiaomi_share
+import xiaomi_session
+import xiaomi_auth
+import home_cache
+import huawei_login
 import tenant_store
 from vivo_find import ApiError, SESSION, VivoFind
 from vivo_share import SHARE
@@ -246,15 +251,19 @@ def static_files(name: str):
 @app.get("/api/status")
 def status():
     info = SESSION.snapshot()
-    logged = False
+    logged = bool(info["has_login_cookie"])
     note = ""
-    if info["has_login_cookie"]:
-        d = api.query_account()
-        logged = d.get("code") == 0
-        if not logged:
-            note = d.get("msg") or ""
-            info["account_code"] = d.get("code")
+    with tenant_store._db() as db:
+        has_cache = bool(db.execute("SELECT 1 FROM home_cache WHERE user_id=? AND fetched_at>0 LIMIT 1", (g.user["id"],)).fetchone())
     return ok(info, logged=logged, note=note,
+              hasXiaomiAccounts=any(a["provider"] == "xiaomi" and a.get("cookie_text")
+                                    for a in tenant_store.list_accounts(g.user["id"])),
+              hasHuaweiAccounts=any(a["provider"] == "huawei" and a.get("cookie_text")
+                                    for a in tenant_store.list_accounts(g.user["id"])),
+              hasVivoAccounts=any(a["provider"] == "vivo" and
+                                  vivo_find.Session(session_file=tenant_store.account_session_path(a["id"])).has_login_cookie()
+                                  for a in tenant_store.list_accounts(g.user["id"])),
+              hasCachedAccounts=has_cache,
               browserLoginAvailable=BROWSER_LOGIN_AVAILABLE,
               user={"id": g.user["id"], "username": g.user["username"], "role": g.user["role"]},
               activeAccountId=session.get("active_account_id"),
@@ -283,6 +292,9 @@ def login_state():
     st = login_browser.state(session.get("active_account_id", "default"))
     if st.get("step") == "done":
         SESSION.load()
+        if session.get("browser_refresh_stamp") != st.get("finished_at"):
+            session["browser_refresh_stamp"] = st.get("finished_at")
+            _refresh_account_after_login(g.user["id"], g.active_account["id"])
     return ok(st)
 
 
@@ -296,6 +308,7 @@ def login_import():
         return fail("Cookie 解析失败：%s" % exc)
     if not n:
         return fail("没有解析到任何 Cookie")
+    _refresh_account_after_login(g.user["id"], g.active_account["id"])
     d = api.query_account()
     return ok(
         {"count": n, "account_code": d.get("code"), "account_msg": d.get("msg")},
@@ -344,6 +357,7 @@ def _passport_apply(result: Dict[str, Any]):
     fin = _passport_client().finish(result)
     if fin.get("cookies"):
         SESSION.save(fin["cookies"], source="passport-http")
+        _refresh_account_after_login(g.user["id"], g.active_account["id"])
     acct = api.query_account()
     return ok(
         {
@@ -462,6 +476,99 @@ def passport_reset():
 # --------------------------------------------------------------------------- #
 # 设备
 # --------------------------------------------------------------------------- #
+@app.get("/api/home/cache/<kind>")
+def home_cached(kind):
+    if kind not in ("devices", "family"):
+        return fail("未知列表类型", 404)
+    return ok(home_cache.cached(g.user["id"], kind))
+
+
+@app.put("/api/home/remark")
+def home_remark():
+    body = request.get_json(silent=True) or {}
+    try:
+        remark = home_cache.set_remark(g.user["id"], str(body.get("accountId") or ""),
+                                       str(body.get("kind") or ""), str(body.get("targetId") or ""),
+                                       body.get("remark", ""))
+        return ok({"remark": remark})
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@app.post("/api/home/refresh")
+def home_refresh():
+    body = request.get_json(silent=True) or {}
+    kind = str(body.get("kind") or "")
+    account_id = str(body.get("accountId") or "")
+    target_id = str(body.get("targetId") or "")
+    if kind not in home_cache.KINDS:
+        return fail("未知任务类型")
+    if kind in ("devices", "family"):
+        accounts = tenant_store.list_accounts(g.user["id"])
+        if account_id:
+            accounts = [a for a in accounts if a["id"] == account_id]
+    else:
+        account = tenant_store.get_account(g.user["id"], account_id)
+        accounts = [account] if account else []
+    if not accounts:
+        return fail("账户不存在")
+    jobs = []
+    for account in accounts:
+        if account["provider"] in ("xiaomi", "huawei") and not account.get("cookie_text"):
+            continue
+        if account["provider"] == "vivo" and not DEMO and not vivo_find.Session(
+                session_file=tenant_store.account_session_path(account["id"])).has_login_cookie():
+            continue
+        try:
+            jobs.append(home_cache.schedule(g.user["id"], account, kind, target_id, passive=False))
+        except ValueError as exc:
+            return fail(str(exc))
+    return ok({"jobs": jobs})
+
+
+@app.get("/api/home/tasks")
+def home_tasks():
+    ids = [x for x in request.args.get("ids", "").split(",") if x]
+    return ok({"jobs": home_cache.job_status(g.user["id"], ids)})
+
+
+@app.get("/api/home/xiaomi/<kind>")
+def xiaomi_home(kind):
+    if kind not in ("devices", "family"):
+        return fail("未知列表类型", 404)
+    items, errors = [], []
+    for account in tenant_store.list_accounts(g.user["id"]):
+        if account["provider"] != "xiaomi":
+            continue
+        try:
+            _, proxy = tenant_store.next_proxy()
+            if kind == "devices":
+                rows = xiaomi_session.call(account, lambda cookie: xiaomi_share.devices_raw(cookie, proxy), proxy)
+                items.extend(xiaomi_share.normalize_device(row, account["id"]) for row in rows if row.get("fid"))
+            else:
+                rows = xiaomi_session.call(account, lambda cookie: xiaomi_share.family_raw(cookie, proxy), proxy)
+                items.extend(xiaomi_share.normalize_member(row, account["id"]) for row in rows
+                             if isinstance(row.get("userInfo"), dict) and row["userInfo"].get("userId") is not None)
+        except ValueError as exc:
+            errors.append({"account": account["display_name"], "message": str(exc)})
+    return ok({"items": items, "errors": errors})
+
+
+@app.get("/api/home/xiaomi/member")
+def xiaomi_home_member():
+    account = tenant_store.get_account(g.user["id"], request.args.get("accountId", ""))
+    user_id = request.args.get("userId", "").strip()
+    if not account or account["provider"] != "xiaomi" or not user_id:
+        return fail("账号或成员不存在", 404)
+    try:
+        _, proxy = tenant_store.next_proxy()
+        row = xiaomi_session.call(account, lambda cookie: xiaomi_share.member_status(
+            cookie, user_id, proxy, refresh=request.args.get("refresh") == "1"), proxy)
+        return ok({"member": xiaomi_share.normalize_member(row, account["id"])})
+    except ValueError as exc:
+        return fail(str(exc))
+
+
 @app.get("/api/devices")
 def devices():
     full = request.args.get("full", "0") == "1"
@@ -1042,7 +1149,7 @@ def family_members():
     if not serr and (raw or {}).get("code") == 0:
         share_ok = True
         members = vivo_share.normalize_members((raw or {}).get("data") or {})
-    elif serr and serr.code == 21005:
+    elif serr and serr.code in (21005, "EXC"):
         return fail_from(serr)
 
     seen = {m["openid"] for m in members if m.get("openid")}
@@ -1345,11 +1452,29 @@ def tenant_accounts():
 def _account_summary(account: Dict[str, Any]) -> Dict[str, Any]:
     summary = {"deviceCount": 0, "familyCount": 0, "cookieCount": 0,
                "savedAt": None, "remainingDays": 0, "supportsAutoRefresh": False}
+    if account["provider"] == "huawei":
+        summary["savedAt"] = account.get("session_saved_at") or None
+        with tenant_store._db() as db:
+            for row in db.execute("SELECT kind,data_json FROM home_cache WHERE user_id=? AND account_id=? AND provider=?",
+                                  (account["user_id"], account["id"], "huawei")):
+                summary["deviceCount" if row["kind"] == "devices" else "familyCount"] = len(json.loads(row["data_json"]).get("items", []))
+        return summary
     if account["provider"] != "vivo":
+        summary["familyCount"] = None
+        summary["supportsAutoRefresh"] = bool(
+            tenant_store.xiaomi_auth_cookies(account["id"])
+            or tenant_store.xiaomi_profile_binding(account["id"]) == "legacy"
+            or os.path.isdir(os.path.join(os.path.dirname(tenant_store.account_session_path(account["id"])), "xiaomi-profile"))
+        )
         summary["cookieCount"] = len([x for x in account.get("cookie_text", "").split(";") if "=" in x])
+        summary["cookieNames"] = [x.split("=", 1)[0].strip() for x in account.get("cookie_text", "").split(";") if "=" in x]
         summary["savedAt"] = account.get("session_saved_at") or None
         if summary["savedAt"]:
             summary["remainingDays"] = max(0, int(30 - (time.time() - summary["savedAt"]) / 86400))
+        with tenant_store._db() as db:
+            for row in db.execute("SELECT kind,data_json FROM home_cache WHERE user_id=? AND account_id=? AND provider=?",
+                                  (account["user_id"], account["id"], "xiaomi")):
+                summary["deviceCount" if row["kind"] == "devices" else "familyCount"] = len(json.loads(row["data_json"]).get("items", []))
         return summary
     if DEMO:
         cfg = mock_api.load_config()
@@ -1362,19 +1487,77 @@ def _account_summary(account: Dict[str, Any]) -> Dict[str, Any]:
                     "cookieNames": snap["names"]})
     if active.saved_at:
         summary["remainingDays"] = max(0, int(30 - (time.time() - active.saved_at) / 86400))
-    if not snap["has_login_cookie"]:
-        return summary
-    token = vivo_find.use_session_for_request(active)
-    try:
-        obj, err = call(api.devices, 0)
-        if not err:
-            summary["deviceCount"] = len(flatten_devices((obj or {}).get("data") or {}))
-        contacts, err = call(SHARE.contacts)
-        if not err and (contacts or {}).get("code") in (0, None):
-            summary["familyCount"] = len(vivo_share.normalize_members((contacts or {}).get("data") or {}))
-    finally:
-        vivo_find.reset_request_session(token)
+    with tenant_store._db() as db:
+        for row in db.execute("SELECT kind,data_json FROM home_cache WHERE user_id=? AND account_id=? AND provider=?",
+                              (account["user_id"], account["id"], "vivo")):
+            summary["deviceCount" if row["kind"] == "devices" else "familyCount"] = len(json.loads(row["data_json"]).get("items", []))
     return summary
+
+
+@app.post("/api/huawei/qr")
+def huawei_qr_start():
+    body = request.get_json(silent=True) or {}
+    try:
+        _, proxy = tenant_store.next_proxy()
+        job_id = huawei_login.start(g.user["id"], str(body.get("accountId") or ""),
+                                    str(body.get("displayName") or "").strip(),
+                                    str(body.get("loginHint") or "").strip(), proxy)
+        result = huawei_login.status(g.user["id"], job_id)
+        result["jobId"] = job_id
+        response = ok(result)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@app.get("/api/huawei/qr/<job_id>")
+def huawei_qr_status(job_id):
+    result = huawei_login.status(g.user["id"], job_id)
+    if result is None:
+        return fail("扫码会话不存在或已过期", 404)
+    response = ok(result)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.delete("/api/huawei/qr/<job_id>")
+def huawei_qr_cancel(job_id):
+    result = huawei_login.status(g.user["id"], job_id, cancel=True)
+    return ok(result) if result is not None else fail("扫码会话不存在", 404)
+
+
+@app.post("/api/xiaomi/qr")
+def xiaomi_qr_start():
+    body = request.get_json(silent=True) or {}
+    try:
+        _, proxy = tenant_store.next_proxy()
+        job_id = xiaomi_auth.start(g.user["id"], str(body.get("accountId") or ""),
+                                   str(body.get("displayName") or "").strip(),
+                                   str(body.get("loginHint") or "").strip(), proxy)
+        result = xiaomi_auth.status(g.user["id"], job_id)
+        result["jobId"] = job_id
+        response = ok(result)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    except ValueError as exc:
+        return fail(str(exc))
+
+
+@app.get("/api/xiaomi/qr/<job_id>")
+def xiaomi_qr_status(job_id):
+    result = xiaomi_auth.status(g.user["id"], job_id)
+    if result is None:
+        return fail("扫码会话不存在或已过期", 404)
+    response = ok(result)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.delete("/api/xiaomi/qr/<job_id>")
+def xiaomi_qr_cancel(job_id):
+    result = xiaomi_auth.status(g.user["id"], job_id, cancel=True)
+    return ok(result) if result is not None else fail("扫码会话不存在", 404)
 
 
 @app.post("/api/accounts")
@@ -1382,12 +1565,12 @@ def add_tenant_account():
     body = request.get_json(silent=True) or {}
     provider = (body.get("provider") or "").strip().lower()
     cookie_text = (body.get("cookie") or "").strip()
-    if provider not in ("vivo", "xiaomi") or not cookie_text:
+    if provider not in ("vivo", "xiaomi", "huawei") or not cookie_text:
         return fail("请选择平台并填写 Cookie")
     try:
         account = tenant_store.create_account(
             g.user["id"], provider, body.get("displayName") or provider,
-            body.get("loginHint") or "", cookie_text if provider == "xiaomi" else "",
+            body.get("loginHint") or "", cookie_text if provider in ("xiaomi", "huawei") else "",
         )
         if provider == "vivo":
             active = vivo_find.Session(session_file=tenant_store.account_session_path(account["id"]))
@@ -1397,6 +1580,7 @@ def add_tenant_account():
                 return fail("没有解析到有效 Cookie")
         if provider == "vivo":
             session["active_account_id"] = account["id"]
+        _refresh_account_after_login(g.user["id"], account["id"])
         return ok({"account": {k: v for k, v in account.items() if k != "cookie_text"}})
     except Exception as exc:
         return fail("账户关联失败：%s" % exc)
@@ -1416,12 +1600,13 @@ def update_tenant_account(account_id: str):
             active = vivo_find.Session(session_file=tenant_store.account_session_path(account_id))
             if not active.importer(cookie_text):
                 return fail("没有解析到有效 Cookie")
-        tenant_store.update_account_cookie(account_id, cookie_text if account["provider"] == "xiaomi" else "")
+        tenant_store.update_account_cookie(account_id, cookie_text if account["provider"] in ("xiaomi", "huawei") else "")
         tenant_store.update_account_profile(
             g.user["id"], account_id,
             str(body.get("displayName") or account["display_name"]),
             str(body.get("loginHint") or account["login_hint"]),
         )
+        _refresh_account_after_login(g.user["id"], account_id)
         return ok({"updated": True})
     except Exception as exc:
         return fail("更新账户失败：%s" % exc)
@@ -1451,35 +1636,21 @@ def tenant_account_targets(account_id: str):
     account = tenant_store.get_account(g.user["id"], account_id)
     if not account:
         return fail("账户不存在", 404)
-    if account["provider"] != "vivo":
-        return ok({"targets": [], "message": "该平台的设备接口尚未接入"})
-    source_key = request.args.get("source") or "vivo-device"
-    if source_key not in ("vivo-device", "vivo-family"):
+    source_key = request.args.get("source") or account["provider"] + "-device"
+    allowed = (account["provider"] + "-device", account["provider"] + "-family")
+    if source_key not in allowed:
         return fail("来源与账户平台不匹配")
-    if DEMO:
-        cfg = mock_api.load_config()
-        if source_key == "vivo-family":
-            targets = [{"id": m.get("openid"), "name": m.get("remark") or m.get("nickname") or "家人",
-                        "subtitle": "家庭成员", "online": m.get("onlineStatus") == 2,
-                        "hasLocation": bool((m.get("location") or {}).get("longitude"))}
-                       for m in cfg.get("familyMembers") or []]
-        else:
-            targets = [{"id": d.get("emmcId"), "name": d.get("deviceName") or d.get("model") or d.get("emmcId"),
-                        "subtitle": d.get("model") or "", "online": str(d.get("online")) in ("1", "True"),
-                        "hasLocation": bool((d.get("location") or {}).get("longitude"))}
-                       for d in cfg.get("devices") or []]
-        return ok({"targets": targets, "source": source_key})
-    active = _session_for_account(account)
-    if not active.has_login_cookie():
-        return fail("该账户尚未导入有效 Cookie", 400)
-    token = vivo_find.use_session_for_request(active)
-    try:
-        src = share_link.get(source_key)
-        return ok({"targets": src.targets(), "source": source_key})
-    except Exception as exc:
-        return fail(str(exc))
-    finally:
-        vivo_find.reset_request_session(token)
+    is_family = source_key.endswith("family")
+    cached = home_cache.cached(g.user["id"], "family" if is_family else "devices")
+    targets = []
+    for item in cached["items"]:
+        if item.get("accountId") != account_id:
+            continue
+        target_id = item.get("openid") if is_family else item.get("emmcId")
+        targets.append({"id": target_id, "name": item.get("remarkName") or item.get("nickname") or item.get("deviceName") or item.get("model") or "未命名",
+                        "subtitle": "家庭成员" if is_family else item.get("model") or "",
+                        "hasLocation": bool((item.get("location") or {}).get("longitude"))})
+    return ok({"targets": targets, "source": source_key, "jobs": cached["jobs"]})
 
 
 @app.post("/api/account/password")
@@ -1743,6 +1914,14 @@ def admin_proxy_delete(proxy_id: str):
 # 演示模式：--demo 或 VIVO_MOCK=1 时，所有 /api/* 都走本地假数据
 # --------------------------------------------------------------------------- #
 DEMO = mock_api.enabled()
+home_cache.DEMO = DEMO
+
+
+def _refresh_account_after_login(user_id, account_id):
+    try:
+        home_cache.refresh_lists(user_id, account_id)
+    except Exception:
+        app.logger.exception("Unable to schedule account refresh")
 
 
 @app.before_request
@@ -1767,7 +1946,11 @@ def _load_tenant_context():
     if not account:
         account = tenant_store.ensure_vivo_account(user["id"])
         session["active_account_id"] = account["id"]
-    active = _session_for_account(account)
+    if path.startswith("/api/home/") or path in ("/api/status", "/api/accounts"):
+        active = (vivo_find.Session(session_file=tenant_store.account_session_path(account["id"]))
+                  if account.get("provider") == "vivo" else vivo_find.Session(load=False))
+    else:
+        active = _session_for_account(account)
     g.active_account = account
     g.tenant_session_token = vivo_find.use_session_for_request(active)
     return None
@@ -1817,6 +2000,7 @@ if __name__ == "__main__":
     args = _parse_args()
     if args.demo:
         DEMO = True
+        home_cache.DEMO = True
     print("=" * 62)
     if DEMO:
         cfg = mock_api.load_config()

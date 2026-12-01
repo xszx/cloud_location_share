@@ -40,6 +40,33 @@ def initialize():
           cookie_text TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL,
           session_saved_at REAL NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS xiaomi_profile_bindings (
+          account_id TEXT PRIMARY KEY REFERENCES provider_accounts(id) ON DELETE CASCADE,
+          profile_key TEXT NOT NULL UNIQUE
+        );
+        CREATE TABLE IF NOT EXISTS xiaomi_auth_sessions (
+          account_id TEXT PRIMARY KEY REFERENCES provider_accounts(id) ON DELETE CASCADE,
+          cookies_json TEXT NOT NULL, updated_at REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS home_cache (
+          user_id TEXT NOT NULL, account_id TEXT NOT NULL REFERENCES provider_accounts(id) ON DELETE CASCADE,
+          provider TEXT NOT NULL, kind TEXT NOT NULL, data_json TEXT NOT NULL DEFAULT '{}',
+          fetched_at REAL NOT NULL DEFAULT 0, requested_at REAL NOT NULL DEFAULT 0,
+          PRIMARY KEY(user_id, account_id, provider, kind)
+        );
+        CREATE TABLE IF NOT EXISTS home_jobs (
+          user_id TEXT NOT NULL, account_id TEXT NOT NULL REFERENCES provider_accounts(id) ON DELETE CASCADE,
+          provider TEXT NOT NULL, kind TEXT NOT NULL, target_id TEXT NOT NULL DEFAULT '',
+          job_id TEXT NOT NULL, state TEXT NOT NULL, started_at REAL NOT NULL, finished_at REAL,
+          error TEXT NOT NULL DEFAULT '', passive INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY(user_id, account_id, provider, kind, target_id)
+        );
+        CREATE TABLE IF NOT EXISTS home_remarks (
+          user_id TEXT NOT NULL, account_id TEXT NOT NULL REFERENCES provider_accounts(id) ON DELETE CASCADE,
+          provider TEXT NOT NULL, kind TEXT NOT NULL, target_id TEXT NOT NULL,
+          remark TEXT NOT NULL, updated_at REAL NOT NULL,
+          PRIMARY KEY(user_id, account_id, provider, kind, target_id)
+        );
         CREATE TABLE IF NOT EXISTS proxy_pool (
           id TEXT PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL UNIQUE,
           enabled INTEGER NOT NULL DEFAULT 1, request_count INTEGER NOT NULL DEFAULT 0,
@@ -178,7 +205,7 @@ def create_account(user_id: str, provider: str, display_name: str,
                    login_hint: str = "", cookie_text: str = "") -> Dict[str, Any]:
     account_id = str(uuid.uuid4())
     provider = provider.strip().lower()
-    if provider not in ("vivo", "xiaomi"):
+    if provider not in ("vivo", "xiaomi", "huawei"):
         raise ValueError("暂不支持该平台")
     now = time.time()
     with _db() as db:
@@ -233,6 +260,42 @@ def update_account_cookie(account_id: str, cookie_text: str) -> None:
     with _db() as db:
         db.execute("UPDATE provider_accounts SET cookie_text=?,session_saved_at=? WHERE id=?",
                    (cookie_text, time.time(), account_id))
+        db.execute("DELETE FROM xiaomi_auth_sessions WHERE account_id=?", (account_id,))
+
+
+def replace_account_cookie_if_unchanged(account_id: str, previous: str, cookie_text: str) -> bool:
+    with _db() as db:
+        result = db.execute("UPDATE provider_accounts SET cookie_text=?,session_saved_at=? WHERE id=? AND cookie_text=?",
+                            (cookie_text, time.time(), account_id, previous))
+        return result.rowcount == 1
+
+
+def xiaomi_profile_binding(account_id: str) -> str:
+    with _db() as db:
+        row = db.execute("SELECT profile_key FROM xiaomi_profile_bindings WHERE account_id=?", (account_id,)).fetchone()
+        return row[0] if row else ""
+
+
+def xiaomi_auth_cookies(account_id: str):
+    with _db() as db:
+        row = db.execute("SELECT cookies_json FROM xiaomi_auth_sessions WHERE account_id=?", (account_id,)).fetchone()
+        return row[0] if row else None
+
+
+def save_xiaomi_auth(user_id: str, account_id: str, previous_cookie: str, previous_auth: str, cookie_text: str, cookies_json: str) -> bool:
+    with _db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        auth = db.execute("SELECT cookies_json FROM xiaomi_auth_sessions WHERE account_id=?", (account_id,)).fetchone()
+        if not auth or auth[0] != previous_auth:
+            return False
+        result = db.execute("UPDATE provider_accounts SET cookie_text=?,session_saved_at=? WHERE id=? AND user_id=? AND provider='xiaomi' AND cookie_text=?",
+                            (cookie_text, time.time(), account_id, user_id, previous_cookie))
+        if result.rowcount != 1:
+            return False
+        db.execute("INSERT INTO xiaomi_auth_sessions(account_id,cookies_json,updated_at) VALUES(?,?,?) "
+                   "ON CONFLICT(account_id) DO UPDATE SET cookies_json=excluded.cookies_json,updated_at=excluded.updated_at",
+                   (account_id, cookies_json, time.time()))
+        return True
 
 
 def update_account_profile(user_id: str, account_id: str, display_name: str, login_hint: str) -> bool:
