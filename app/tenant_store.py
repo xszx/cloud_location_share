@@ -84,6 +84,9 @@ def initialize():
         account_columns = {row[1] for row in db.execute("PRAGMA table_info(provider_accounts)")}
         if "session_saved_at" not in account_columns:
             db.execute("ALTER TABLE provider_accounts ADD COLUMN session_saved_at REAL NOT NULL DEFAULT 0")
+        for column in ("provider_uid", "profile_nickname", "profile_avatar", "safe_phone", "safe_email"):
+            if column not in account_columns:
+                db.execute("ALTER TABLE provider_accounts ADD COLUMN %s TEXT NOT NULL DEFAULT ''" % column)
 
 
 def has_users() -> bool:
@@ -258,6 +261,13 @@ def delete_account(user_id: str, account_id: str) -> bool:
 
 def update_account_cookie(account_id: str, cookie_text: str) -> None:
     with _db() as db:
+        account = db.execute("SELECT provider,cookie_text FROM provider_accounts WHERE id=?", (account_id,)).fetchone()
+        if account and account["provider"] == "xiaomi":
+            def uid(value):
+                return next((part.strip().split("=", 1)[1] for part in value.split(";")
+                             if part.strip().startswith("userId=")), "")
+            if not uid(cookie_text) or uid(cookie_text) != uid(account["cookie_text"]):
+                db.execute("UPDATE provider_accounts SET provider_uid='',profile_nickname='',profile_avatar='',safe_phone='',safe_email='' WHERE id=?", (account_id,))
         db.execute("UPDATE provider_accounts SET cookie_text=?,session_saved_at=? WHERE id=?",
                    (cookie_text, time.time(), account_id))
         db.execute("DELETE FROM xiaomi_auth_sessions WHERE account_id=?", (account_id,))
@@ -305,6 +315,18 @@ def update_account_profile(user_id: str, account_id: str, display_name: str, log
             (display_name.strip(), login_hint.strip(), user_id, account_id),
         )
         return cur.rowcount > 0
+
+
+def save_xiaomi_profile(user_id: str, account_id: str, profile: dict) -> bool:
+    with _db() as db:
+        result = db.execute(
+            "UPDATE provider_accounts SET provider_uid=?,profile_nickname=?,profile_avatar=?,safe_phone=?,safe_email=?, "
+            "display_name=CASE WHEN display_name IN ('xiaomi','小米账号','') THEN ? ELSE display_name END, "
+            "login_hint=CASE WHEN login_hint='' THEN ? ELSE login_hint END "
+            "WHERE id=? AND user_id=? AND provider='xiaomi'",
+            (profile['uid'], profile['nickname'], profile['avatar'], profile['phone'], profile['email'],
+             profile['nickname'] or '小米账号', profile['uid'], account_id, user_id))
+        return result.rowcount == 1
 
 
 def add_proxy(name: str, url: str) -> Dict[str, Any]:

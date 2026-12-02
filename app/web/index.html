@@ -711,7 +711,7 @@ function renderAccountCards(){
     const active=a.id===state.activeAccountId;
     return `<div class="account-card ${active?'active':''}" data-account="${a.id}">
       <div class="account-icon ${escapeHtml(a.provider)}" aria-label="${escapeHtml(a.provider)}">${logo}</div>
-      <div class="account-content"><div>账号：${escapeHtml(a.login_hint||'未填写')}</div><div>昵称：${escapeHtml(a.display_name||'—')}</div><div>▣ ${a.deviceCount??'—'}　⌂ ${a.familyCount??'—'}</div></div>
+      <div class="account-content"><div>账号：${escapeHtml(a.provider_uid||a.login_hint||'未填写')}</div><div>昵称：${escapeHtml(a.profile_nickname||a.display_name||'—')}</div><div>▣ ${a.deviceCount??'—'}　⌂ ${a.familyCount??'—'}</div></div>
       <button class="account-remove" data-remove-account="${a.id}">解除</button>
     </div>`;
   }).join('');
@@ -739,6 +739,11 @@ async function showAccountDetails(account){
     <div class="detail-row"><dt>平台</dt><dd>${escapeHtml(providerName(account.provider))}</dd></div>
     <div class="detail-row"><dt>账号</dt><dd>${escapeHtml(account.login_hint||'—')}</dd></div>
     <div class="detail-row"><dt>昵称</dt><dd>${escapeHtml(account.display_name||'—')}</dd></div>
+    ${account.provider==='xiaomi'?`<div class="detail-row"><dt>小米 UID</dt><dd>${escapeHtml(account.provider_uid||'—')}</dd></div>
+    <div class="detail-row"><dt>小米昵称</dt><dd>${escapeHtml(account.profile_nickname||'—')}</dd></div>
+    <div class="detail-row"><dt>头像</dt><dd>${account.profile_avatar?`<img src="${escapeHtml(account.profile_avatar)}" alt="小米头像" referrerpolicy="no-referrer" style="width:40px;height:40px;border-radius:50%;object-fit:cover">`:'—'}</dd></div>
+    <div class="detail-row"><dt>绑定手机</dt><dd>${escapeHtml(account.safe_phone||'—')}</dd></div>
+    <div class="detail-row"><dt>绑定邮箱</dt><dd>${escapeHtml(account.safe_email||'—')}</dd></div>`:''}
     <div class="detail-row"><dt>设备 ▣</dt><dd id="accountDeviceCount">${account.deviceCount??'—'}</dd></div>
     <div class="detail-row"><dt>家庭成员 ⌂</dt><dd id="accountFamilyCount">${account.familyCount??'—'}</dd></div>
     <div class="detail-row"><dt>登录剩余有效期</dt><dd>约 ${account.remainingDays||0} 天</dd></div>
@@ -803,7 +808,7 @@ $('btnXiaomiQr').onclick=async()=>{
         const result=(await api('/api/'+provider+'/qr/'+encodeURIComponent(xiaomiQrJob),{cache:'no-store'})).data;
         if(generation!==xiaomiQrGeneration)return;
         if(result.state==='success'){
-          xiaomiQrJob=''; closeModal('modalLinkAccount'); toast(providerName(provider)+'账号已关联');
+          xiaomiQrJob=''; closeModal('modalLinkAccount'); toast(result.message||providerName(provider)+'账号已关联',!!result.message);
           await loadSettings(); await refreshStatus();
           const updated=state.accounts.find(a=>a.id===result.accountId);
           if(updated)await showAccountDetails(updated);
@@ -853,8 +858,8 @@ $('btnLinkAccount').onclick=async()=>{
   try{
     const accountId=$('modalLinkAccount').dataset.accountId;
     const body={provider:$('modalLinkAccount').dataset.provider,displayName:$('linkDisplayName').value,loginHint:$('linkLoginHint').value,cookie:$('linkCookie').value};
-    if(accountId)await api('/api/accounts/'+accountId,{method:'PUT',body});else await api('/api/accounts',{body});
-    closeModal('modalLinkAccount');delete $('modalLinkAccount').dataset.accountId;toast(accountId?'登录信息已更新':'账户已关联');await loadSettings();await refreshStatus();
+    const result=accountId?await api('/api/accounts/'+accountId,{method:'PUT',body}):await api('/api/accounts',{body});
+    closeModal('modalLinkAccount');delete $('modalLinkAccount').dataset.accountId;toast(result.data.profileWarning||(accountId?'登录信息已更新':'账户已关联'),!!result.data.profileWarning);await loadSettings();await refreshStatus();
     if(accountId){const updated=state.accounts.find(a=>a.id===accountId);if(updated)await showAccountDetails(updated)}
   }catch(e){toast(e.message,true)}
 };

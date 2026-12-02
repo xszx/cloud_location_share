@@ -102,6 +102,34 @@ def xiaomi_values(text):
     return dict(part.strip().split("=", 1) for part in text.split(";") if "=" in part)
 
 
+def fetch_profile(session, expected_id):
+    response = _get(session, ACCOUNT + "/pass2/security/home", timeout=10)
+    response.raise_for_status()
+    payload = _json(response)
+    data = payload.get("data")
+    if payload.get("code") not in (0, "0") or not isinstance(data, dict):
+        raise ValueError("无法获取小米账号资料")
+    uid = str(data.get("userId") or "")
+    if not uid or not expected_id or uid != str(expected_id):
+        raise ValueError("小米账号资料与云服务账号不一致")
+    avatar = str(data.get("icon") or "")
+    if urlsplit(avatar).scheme != "https":
+        avatar = ""
+    return {"uid": uid, "nickname": str(data.get("nickName") or ""), "avatar": avatar,
+            "phone": str(data.get("safePhone") or ""), "email": str(data.get("safeEmail") or "")}
+
+
+def profile_from_cookie(cookie, proxy_url=None):
+    values = xiaomi_values(cookie)
+    session = requests.Session()
+    if proxy_url:
+        session.proxies.update({"http": proxy_url, "https": proxy_url})
+    for name in ("userId", "cUserId", "passToken", "deviceId", "passInfo", "passport_slh", "passport_ph"):
+        if values.get(name):
+            session.cookies.set(name, values[name], domain="account.xiaomi.com", path="/", secure=True)
+    return fetch_profile(session, values.get("userId"))
+
+
 def start(user_id, account_id="", display_name="", login_hint="", proxy_url=None):
     if account_id:
         account = tenant_store.get_account(user_id, account_id)
@@ -185,6 +213,10 @@ def _poll(job_id):
             if not user_id or not values.get("serviceToken"):
                 raise ValueError("小米扫码登录未返回完整会话")
             xiaomi_share._get(header, "/find/v2/share/member/status/list", job["proxy"], token=0)
+            try:
+                profile = fetch_profile(job["session"], user_id)
+            except (ValueError, requests.RequestException):
+                profile = None
             if not job["display_name"]:
                 try:
                     devices = xiaomi_share._get(header, "/find/v3/device/status/list", job["proxy"])
@@ -196,7 +228,10 @@ def _poll(job_id):
                 if job["state"] != "pending" or time.time() >= job["expires"]:
                     return
                 account_id = _save_account(job, user_id, header, serialize(job["session"]))
-                job.update(state="success", saved_account_id=account_id)
+                if profile:
+                    tenant_store.save_xiaomi_profile(job["owner"], account_id, profile)
+                job.update(state="success", saved_account_id=account_id,
+                           message="" if profile else "账号已关联，但未能获取小米账号资料")
                 job.pop("qr", None)
             try:
                 import home_cache

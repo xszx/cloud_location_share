@@ -1580,8 +1580,10 @@ def add_tenant_account():
                 return fail("没有解析到有效 Cookie")
         if provider == "vivo":
             session["active_account_id"] = account["id"]
+        profile_warning = _populate_xiaomi_profile(account, cookie_text) if provider == "xiaomi" else ""
+        account = tenant_store.get_account(g.user["id"], account["id"])
         _refresh_account_after_login(g.user["id"], account["id"])
-        return ok({"account": {k: v for k, v in account.items() if k != "cookie_text"}})
+        return ok({"account": {k: v for k, v in account.items() if k != "cookie_text"}, "profileWarning": profile_warning})
     except Exception as exc:
         return fail("账户关联失败：%s" % exc)
 
@@ -1606,10 +1608,21 @@ def update_tenant_account(account_id: str):
             str(body.get("displayName") or account["display_name"]),
             str(body.get("loginHint") or account["login_hint"]),
         )
+        profile_warning = _populate_xiaomi_profile(account, cookie_text) if account["provider"] == "xiaomi" else ""
         _refresh_account_after_login(g.user["id"], account_id)
-        return ok({"updated": True})
+        return ok({"updated": True, "profileWarning": profile_warning})
     except Exception as exc:
         return fail("更新账户失败：%s" % exc)
+
+
+def _populate_xiaomi_profile(account, cookie_text):
+    try:
+        _, proxy = tenant_store.next_proxy()
+        profile = xiaomi_auth.profile_from_cookie(cookie_text, proxy)
+        tenant_store.save_xiaomi_profile(account["user_id"], account["id"], profile)
+        return ""
+    except (ValueError, xiaomi_auth.requests.RequestException):
+        return "登录信息已保存，但未能获取小米账号资料；请使用小米扫码登录。"
 
 
 @app.post("/api/accounts/<account_id>/activate")
