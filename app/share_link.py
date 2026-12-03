@@ -153,23 +153,12 @@ def is_mobile_ua(ua: str) -> bool:
     )
 
 
-def share_page_url(base_url: str, source_key: str, target_id: str, name: str = "") -> str:
-    params = {"source": source_key, "id": target_id}
-    if name:
-        params["name"] = name
-    return "%s/share.html?%s" % (
-        (base_url or "").rstrip("/"),
-        urlencode(params),
-    )
-
-
 def build_share_payload(
     source: "LocationSource",
     target_id: str,
-    base_url: str,
     ua: str = "",
 ) -> Dict[str, Any]:
-    """分享时要给前端的全部内容（位置 + 高德链接 + 精简共享页链接）
+    """分享时给前端的位置与高德链接数据。
 
     返回 ``hasLocation: False`` 而不是抛错：目标存在但暂时没坐标时，
     精简共享页仍要能把原因（对方未共享 / 设备离线）显示出来。
@@ -178,10 +167,6 @@ def build_share_payload(
     return {
         "source": source.key,
         "amapUrl": data.get("amapUrl") or "",
-        "shareUrl": share_page_url(
-            base_url, source.key, target_id,
-            (data.get("target") or {}).get("name") or "",
-        ),
         "isMobile": is_mobile_ua(ua),
         "name": (data.get("target") or {}).get("name") or "",
         "hasLocation": bool(data.get("hasLocation")),

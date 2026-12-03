@@ -143,8 +143,17 @@ def cached(user_id, kind, schedule_stale=True):
             continue
         eligible = account["provider"] == "vivo" or bool(account.get("cookie_text"))
         if account["provider"] == "vivo" and not DEMO:
-            import vivo_find
-            eligible = vivo_find.Session(session_file=tenant_store.account_session_path(account["id"])).has_login_cookie()
+            stored = account.get("auth_cookies_json") or ""
+            if stored:
+                try:
+                    cookies = json.loads(stored)
+                    names = {item.get("name") for item in cookies if isinstance(item, dict)}
+                    eligible = bool(names.intersection(("vivo_yun_csrftoken", "vivo_account_cookie_iqoo_vivotoken")))
+                except (TypeError, ValueError):
+                    eligible = False
+            else:
+                import vivo_find
+                eligible = vivo_find.Session(session_file=tenant_store.account_session_path(account["id"])).has_login_cookie()
         with _db() as db:
             row = db.execute("SELECT data_json,requested_at FROM home_cache WHERE user_id=? AND account_id=? AND provider=? AND kind=?",
                              (user_id, account["id"], account["provider"], kind)).fetchone()

@@ -38,7 +38,7 @@ def initialize():
           id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
           provider TEXT NOT NULL, display_name TEXT NOT NULL, login_hint TEXT NOT NULL DEFAULT '',
           cookie_text TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL,
-          session_saved_at REAL NOT NULL DEFAULT 0
+          session_saved_at REAL NOT NULL DEFAULT 0, auth_cookies_json TEXT NOT NULL DEFAULT ''
         );
         CREATE TABLE IF NOT EXISTS xiaomi_profile_bindings (
           account_id TEXT PRIMARY KEY REFERENCES provider_accounts(id) ON DELETE CASCADE,
@@ -84,9 +84,14 @@ def initialize():
         account_columns = {row[1] for row in db.execute("PRAGMA table_info(provider_accounts)")}
         if "session_saved_at" not in account_columns:
             db.execute("ALTER TABLE provider_accounts ADD COLUMN session_saved_at REAL NOT NULL DEFAULT 0")
-        for column in ("provider_uid", "profile_nickname", "profile_avatar", "safe_phone", "safe_email"):
+        for column, column_type in (("provider_uid", "TEXT NOT NULL DEFAULT ''"),
+                                    ("profile_nickname", "TEXT NOT NULL DEFAULT ''"),
+                                    ("profile_avatar", "TEXT NOT NULL DEFAULT ''"),
+                                    ("safe_phone", "TEXT NOT NULL DEFAULT ''"),
+                                    ("safe_email", "TEXT NOT NULL DEFAULT ''"),
+                                    ("auth_cookies_json", "TEXT NOT NULL DEFAULT ''")):
             if column not in account_columns:
-                db.execute("ALTER TABLE provider_accounts ADD COLUMN %s TEXT NOT NULL DEFAULT ''" % column)
+                db.execute("ALTER TABLE provider_accounts ADD COLUMN %s %s" % (column, column_type))
 
 
 def has_users() -> bool:
@@ -271,6 +276,26 @@ def update_account_cookie(account_id: str, cookie_text: str) -> None:
         db.execute("UPDATE provider_accounts SET cookie_text=?,session_saved_at=? WHERE id=?",
                    (cookie_text, time.time(), account_id))
         db.execute("DELETE FROM xiaomi_auth_sessions WHERE account_id=?", (account_id,))
+
+
+def save_vivo_auth(user_id: str, account_id: str, cookies: list, saved_at: Optional[float] = None) -> bool:
+    cookies_json = json.dumps(cookies, ensure_ascii=False, separators=(",", ":"))
+    with _db() as db:
+        cur = db.execute(
+            "UPDATE provider_accounts SET auth_cookies_json=?,session_saved_at=? "
+            "WHERE id=? AND user_id=? AND provider='vivo'",
+            (cookies_json, saved_at or time.time(), account_id, user_id),
+        )
+        return cur.rowcount == 1
+
+
+def vivo_auth_session(account_id: str) -> Optional[Dict[str, Any]]:
+    with _db() as db:
+        row = db.execute(
+            "SELECT auth_cookies_json,session_saved_at FROM provider_accounts WHERE id=? AND provider='vivo'",
+            (account_id,),
+        ).fetchone()
+    return dict(row) if row else None
 
 
 def replace_account_cookie_if_unchanged(account_id: str, previous: str, cookie_text: str) -> bool:

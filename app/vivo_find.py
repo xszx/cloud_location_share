@@ -115,7 +115,7 @@ class Session:
                     indent=1,
                 )
 
-    def importer(self, raw_text: str) -> int:
+    def importer(self, raw_text: str, persist: bool = True) -> int:
         """支持三种粘贴格式：
         1) 'a=1; b=2'            (浏览器 document.cookie / devtools 复制)
         2) JSON 数组 [{name,value,domain,...}]
@@ -143,7 +143,12 @@ class Session:
                 cookies.append(
                     {"name": k.strip(), "value": v.strip(), "domain": ".vivo.com.cn"}
                 )
-        self.save(cookies, source="manual")
+        if persist:
+            self.save(cookies, source="manual")
+        else:
+            self.cookies = cookies
+            self.saved_at = time.time()
+            self.source = "manual"
         return len(cookies)
 
     # ---------------- 状态 ----------------

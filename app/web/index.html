@@ -38,16 +38,19 @@
   .toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:16px 20px 0}
   .toolbar select{width:210px}
   #btnMobileList{display:none}
+  @media(min-width:761px){#btnLocate{display:none!important}}
   #map{flex:0 0 clamp(340px,50vh,640px);height:clamp(340px,50vh,640px);margin:16px 20px 0;border-radius:var(--r);box-shadow:var(--raise);background:#222a36;z-index:0}
   .segs.detail-segs{display:none;flex:0 0 auto;overflow:visible}
   .segs.detail-segs button{flex:1 1 0;padding:6px 4px}
   .panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:20px;padding:20px}
   .panels .card[data-pane=always]{grid-column:1/-1}
   .cmds{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px}
+  .cmds.primary-actions{grid-template-columns:repeat(2,minmax(0,1fr))}
   .cmd-label{font-size:12px;color:var(--dim);margin:18px 0 10px}
   .cmds button{padding:9px 6px;font-size:13px}
   .fam-actions{display:none;gap:12px;margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}
   .famEvents{margin-top:10px}
+  #btnShareNative[hidden]{display:none}
 
   /* ---------- 设置 / 分享视图 ---------- */
   .settings-view,.share-view{padding:20px;overflow:auto;flex:1;min-height:0}
@@ -61,6 +64,8 @@
   .account-icon.vivo{font-size:15px;color:#70c5ff}
   .account-icon.xiaomi{width:32px;height:32px;border-radius:8px;background:#ff6900;color:#fff;font-size:15px}
   .account-icon.huawei{width:32px;height:32px;border-radius:8px;background:#c92e36;color:#fff;font-size:15px}
+  .account-icon.auth-invalid,.account-icon.auth-unknown{filter:grayscale(1);opacity:.45}
+  .account-auth{font-size:11px;color:var(--dim)}.account-auth.valid{color:#7ee2a8}.account-auth.invalid{color:#ff9a92}
   .account-content{min-width:0;font-size:13px;line-height:1.65;overflow-wrap:anywhere}
   .account-remove{color:var(--danger);white-space:nowrap;min-height:32px;padding:4px 12px;font-size:12px}
   .settings-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-top:20px}
@@ -166,10 +171,6 @@
       <button id="btnLocate" class="primary">立即定位</button>
       <button id="btnHistory">历史位置</button>
       <div class="grow"></div>
-      <select id="coordMode" title="坐标系">
-        <option value="gcj">火星坐标（高德底图）</option>
-        <option value="raw">原始（百度坐标）</option>
-      </select>
     </div>
 
     <div id="settingsView" class="settings-view" hidden>
@@ -223,7 +224,7 @@
 
     <div class="segs detail-segs" id="detailSegs">
       <button class="active" data-seg="info" data-for="devices">状态</button>
-      <button data-seg="cmd" data-for="devices">指令</button>
+      <button data-seg="cmd" data-for="devices">操作</button>
       <button data-seg="hist" data-for="devices">历史</button>
       <button data-seg="finfo" data-for="family">成员</button>
       <button data-seg="log">日志</button>
@@ -241,14 +242,16 @@
           <dt>电量</dt><dd id="li-batt">—</dd>
           <dt>信号</dt><dd id="li-signal">—</dd>
         </dl>
-        <button id="btnDevShare" class="btn-full" style="margin-top:16px">分享位置</button>
       </div>
 
-      <!-- 设备：远程指令 -->
+      <!-- 设备：操作 -->
       <div class="card" data-pane="devices" data-seg="cmd">
-        <h3>远程指令</h3>
-        <div class="cmds">
+        <h3>操作</h3>
+        <div class="cmds primary-actions">
           <button data-cmd="2">响铃</button>
+          <button id="btnDevShare" type="button">分享位置</button>
+        </div>
+        <div class="cmds">
           <button data-cmd="4">锁定屏幕</button>
           <button data-cmd="pictures">远程拍照</button>
           <button data-cmd="9">关闭丢失模式</button>
@@ -328,6 +331,17 @@
   </div>
 </div>
 
+<div class="modal" id="modalRing">
+  <div class="box" role="dialog" aria-modal="true" aria-labelledby="ringTitle">
+    <h2 id="ringTitle">确认响铃</h2>
+    <p class="tip" id="ringTip"></p>
+    <div class="btns">
+      <button id="btnRingConfirm" class="primary" disabled>确认响铃（1秒）</button>
+      <button class="ghost" data-close="modalRing">取消</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <!-- 分享位置（PC：二维码指向高德位置/精简共享页；手机：直接跳高德 App） -->
@@ -351,6 +365,7 @@
     <label>高德地图链接</label>
     <input id="shareAmapUrl" readonly>
     <div class="btns">
+      <button id="btnShareNative" class="primary" hidden>分享链接</button>
       <button id="btnShareCopyPage" class="ghost">复制共享页</button>
       <button id="btnShareAmap" class="primary">打开高德</button>
       <button class="ghost" data-close="modalShare">关闭</button>
@@ -456,7 +471,6 @@ function initMap(){
 }
 
 function toDisplay(lng, lat, coordinate){
-  if ($('coordMode').value === 'raw') return [lat, lng];
   if (coordinate === 'gcj02') return [Number(lat), Number(lng)];
   const [x, y] = bd09ToGcj02(Number(lng), Number(lat));
   return [y, x];
@@ -677,7 +691,6 @@ async function refreshStatus(){
 }
 
 function setMainView(view){
-  try{ sessionStorage.setItem('mainView', view); }catch(_){}
   document.querySelectorAll('#bottomNav [data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===view));
   document.body.classList.toggle('settings-mode',view==='settings');
   document.body.classList.toggle('share-mode',view==='share');
@@ -704,14 +717,31 @@ function setMainView(view){
   setTimeout(()=>state.map && state.map.invalidateSize(),60);
 }
 
+const mainViews = ['devices','family','share','settings'];
+function viewFromHash(){
+  const view=window.location.hash.slice(1);
+  return mainViews.includes(view) ? view : 'devices';
+}
+function navigateMainView(view){
+  if(!mainViews.includes(view)) view='devices';
+  if(window.location.hash==='#'+view) setMainView(view);
+  else window.location.hash=view;
+}
+function applyHashView(){
+  setMainView(viewFromHash());
+}
+window.addEventListener('hashchange',applyHashView);
+
 function renderAccountCards(){
   $('siteUserName').textContent=state.siteUser ? `当前用户：${state.siteUser.username}` : '';
   const cards=state.accounts.map(a=>{
     const logo=a.provider==='vivo'?'vivo':(a.provider==='huawei'?'H':'mi');
     const active=a.id===state.activeAccountId;
+    const authStatus=['valid','invalid','unknown'].includes(a.authStatus)?a.authStatus:'unknown';
+    const authLabel={valid:'授权可用',invalid:'登录失效',unknown:'暂时无法确认'}[authStatus];
     return `<div class="account-card ${active?'active':''}" data-account="${a.id}">
-      <div class="account-icon ${escapeHtml(a.provider)}" aria-label="${escapeHtml(a.provider)}">${logo}</div>
-      <div class="account-content"><div>账号：${escapeHtml(a.provider_uid||a.login_hint||'未填写')}</div><div>昵称：${escapeHtml(a.profile_nickname||a.display_name||'—')}</div><div>▣ ${a.deviceCount??'—'}　⌂ ${a.familyCount??'—'}</div></div>
+      <div class="account-icon ${escapeHtml(a.provider)} auth-${authStatus}" aria-label="${escapeHtml(providerName(a.provider))}，${authLabel}" title="${authLabel}">${logo}</div>
+      <div class="account-content"><div>账号：${escapeHtml(a.provider_uid||a.login_hint||'未填写')}</div><div>昵称：${escapeHtml(a.profile_nickname||a.display_name||'—')}</div><div>▣ ${a.deviceCount??'—'}　⌂ ${a.familyCount??'—'}</div><div class="account-auth ${authStatus}">${authLabel}</div></div>
       <button class="account-remove" data-remove-account="${a.id}">解除</button>
     </div>`;
   }).join('');
@@ -896,6 +926,11 @@ $('btnGroupAdd').onclick=()=>{
 function renderGroupDraft(){$('groupDraft').innerHTML=state.groupDraft.map((x,i)=>`<div class="setting-item"><span class="grow">${escapeHtml(x.name)}</span><span class="mini">${escapeHtml(x.source)} · ${escapeHtml(x.id)}</span><button data-draft-remove="${i}">移除</button></div>`).join('')}
 $('groupDraft').onclick=e=>{const i=e.target.dataset.draftRemove;if(i!==undefined){state.groupDraft.splice(Number(i),1);renderGroupDraft()}};
 $('btnGroupSave').onclick=async()=>{try{const d=await api('/api/share-groups',{method:'POST',body:{name:$('groupName').value,items:state.groupDraft}});state.groupDraft=[];$('groupName').value='';renderGroupDraft();toast('分组已保存');await loadShareGroups()}catch(e){toast(e.message,true)}};
+function sharePageUrl(uuid){
+  const url=new URL('./share.html',window.location.href);
+  url.searchParams.set('uuid',uuid);
+  return url.href;
+}
 async function loadShareGroups(){
   const d=await api('/api/share-groups');
   $('savedGroups').innerHTML=(d.data.groups||[]).map(x=>`<div class="setting-item"><b>${escapeHtml(x.name)}</b><span class="mini">${x.items.length} 个对象</span><span class="grow"></span><button data-group-share="${x.id}">生成分享 UUID</button><button class="danger" data-group-delete="${x.id}">删除</button></div>`).join('')||'<div class="mini">暂无分组</div>';
@@ -909,17 +944,17 @@ document.addEventListener('click',async e=>{
   const gid=e.target.dataset.groupShare,gd=e.target.dataset.groupDelete;
   const sid=e.target.dataset.shareCopy,sr=e.target.dataset.shareReset,sd=e.target.dataset.shareDelete;
   try{
-    if(gid){const d=await api(`/api/share-groups/${gid}/share`,{method:'POST',body:{}});await navigator.clipboard.writeText(d.data.url);toast('分享链接已生成并复制');await loadShareLinks()}
+    if(gid){const d=await api(`/api/share-groups/${gid}/share`,{method:'POST',body:{}});await navigator.clipboard.writeText(sharePageUrl(d.data.uuid));toast('分享链接已生成并复制');await loadShareLinks()}
     else if(gd){if(confirm('删除该分享分组？')){await api('/api/share-groups/'+gd,{method:'DELETE'});await loadShareGroups()}}
-    else if(sid){const share=state.shares?.find(x=>x.id===sid);if(share){await navigator.clipboard.writeText(location.origin+'/share.html?uuid='+sid);toast('链接已复制')}}
+    else if(sid){const share=state.shares?.find(x=>x.id===sid);if(share){await navigator.clipboard.writeText(sharePageUrl(share.id));toast('链接已复制')}}
     else if(sr){if(confirm('重置后旧链接立即失效，继续？')){await api(`/api/share-links/${sr}/reset`,{method:'POST',body:{}});await loadShareLinks()}}
     else if(sd){if(confirm('删除后该分享链接立即失效，继续？')){await api('/api/share-links/'+sd,{method:'DELETE'});await loadShareLinks()}}
   }catch(x){toast(x.message,true)}
 });
-document.querySelectorAll('#bottomNav [data-view]').forEach(b=>b.onclick=()=>setMainView(b.dataset.view));
-$('btnHomeDesktop').onclick=()=>setMainView('devices');
-$('btnSettingsDesktop').onclick=()=>setMainView('settings');
-$('btnShareDesktop').onclick=()=>setMainView('share');
+document.querySelectorAll('#bottomNav [data-view]').forEach(b=>b.onclick=()=>navigateMainView(b.dataset.view));
+$('btnHomeDesktop').onclick=()=>navigateMainView('devices');
+$('btnSettingsDesktop').onclick=()=>navigateMainView('settings');
+$('btnShareDesktop').onclick=()=>navigateMainView('share');
 $('btnMobileList').onclick=()=>setMainView(state.side==='family'?'family':'devices');
 window.addEventListener('resize',()=>{if(window.innerWidth>760)document.body.classList.remove('mobile-list')});
 
@@ -1041,7 +1076,7 @@ function applyPaneVisibility(){
     const pane = c.dataset.pane || 'always';
     const otherVivo=state.current && state.current.provider==='vivo' && state.current.accountId && state.current.accountId!==state.activeAccountId;
     const external=state.current && ['xiaomi','huawei'].includes(state.current.provider);
-    const unsupported = side === 'devices' && ((otherVivo && ['cmd','hist'].includes(c.dataset.seg)) || (external && (c.dataset.seg==='hist' || (c.dataset.seg==='cmd' && state.current.ringComponentId == null))));
+    const unsupported = side === 'devices' && ((otherVivo && c.dataset.seg==='hist') || (external && c.dataset.seg==='hist'));
     c.style.display = !unsupported && (pane === 'always' || pane === side) ? '' : 'none';
   });
 }
@@ -1055,7 +1090,7 @@ function switchSide(side){
   setSeg(side === 'family' ? 'finfo' : 'info');
   $('asideTitle').textContent = side === 'family' ? '家庭成员' : '我的设备';
   // 工具条上的定位/轨迹/历史/探测都是「对设备」的动作；家庭成员有自己那组按钮，
-  // 两块同时可用最容易点错作用对象，所以按标签页收起（坐标系下拉保留）。
+  // 两块同时可用最容易点错作用对象，所以按标签页收起。
   ['btnLocate', 'btnHistory'].forEach(id=>{
     const b = $(id);
     if (b) b.style.display = side === 'family' ? 'none' : '';
@@ -1275,7 +1310,8 @@ async function selectMember(m){
   if (state.side !== 'family') switchSide('family');
   $('famActions').style.display = 'grid';
   const readOnly=m.provider==='xiaomi' || (m.accountId && m.accountId!==state.activeAccountId);
-  ['btnFamTrack','btnFamEvents','btnFamShare','btnFamRemove'].forEach(id=>$(id).style.display=readOnly?'none':'');
+  ['btnFamTrack','btnFamEvents','btnFamRemove'].forEach(id=>$(id).style.display=readOnly?'none':'');
+  $('btnFamShare').style.display='';
   $('famEvents').innerHTML = '';
   $('famInfo').innerHTML = memberInfoHtml(m);
   bindMemberButtons(m);
@@ -1377,42 +1413,34 @@ $('btnFamRefresh').onclick = ()=>{
 let shareState = {amapUrl:'', shareUrl:'', qrMode:'amap'};
 
 async function openShareDialog(opt){
-  // opt = {source, id, name}
-  if (!opt || !opt.id){ toast('请先选择要分享的对象', true); return; }
+  // opt = {provider, accountId, source, id, name}
+  if (!opt || !opt.id || !opt.accountId){ toast('请先选择要分享的对象', true); return; }
   try {
-    logLine(`GET /api/share/link?source=${opt.source}&id=${opt.id}（share_link.LocationSource）`);
-    const res = await api('/api/share/link?source=' + encodeURIComponent(opt.source)
-      + '&id=' + encodeURIComponent(opt.id));
-    const d = res.data || {};
-    const displayName = opt.name || d.name || '位置';
     const created = await api('/api/share-links', {body:{
-      label:displayName,
-      items:[{accountId:state.activeAccountId,source:opt.source,id:opt.id,name:displayName}]
+      label:opt.name || '位置',
+      items:[{accountId:opt.accountId,provider:opt.provider,source:opt.source,id:opt.id,name:opt.name || '位置'}]
     }});
-    d.shareUrl = created.data.url;
-    if (d.isMobile){
-      if (navigator.share){
-        await navigator.share({title:displayName+' · 位置共享',url:d.shareUrl});
-      } else {
-        try{await navigator.clipboard.writeText(d.shareUrl);toast('分享链接已复制')}
-        catch(e){toast('分享链接：'+d.shareUrl)}
-      }
-      return;
-    }
-    const loc = d.location || {};
-    $('shareName').textContent = displayName;
-    $('shareDesc').textContent = loc.locationDesc || (d.hasLocation ? '—' : (loc.reason || '暂无位置'));
-    $('shareTime').textContent = loc.time ? fmtShortTime(loc.time) : '—';
-    $('sharePageUrl').value = d.shareUrl || '';
-    $('shareAmapUrl').value = d.amapUrl || '';
-    shareState = {amapUrl:d.amapUrl || '', shareUrl:d.shareUrl || '', qrMode:'amap'};
-    $('btnShareAmap').onclick = ()=>{ if (shareState.amapUrl) window.open(shareState.amapUrl, '_blank'); };
+    const shareUrl=sharePageUrl(created.data.uuid);
+    const displayName=opt.name||'位置';
+    const isMobile=window.matchMedia('(max-width: 700px)').matches || /android|iphone|ipad|mobile/i.test(navigator.userAgent);
+    $('btnShareNative').hidden=!isMobile || !navigator.share;
+    $('btnShareNative').onclick=async()=>{
+      try{await navigator.share({title:displayName+' · 位置共享',url:shareUrl})}
+      catch(e){if(e.name!=='AbortError')toast('分享失败，请复制共享页链接：'+e.message,true)}
+    };
+    $('sharePageUrl').value = shareUrl;
     $('btnShareCopyPage').onclick = async ()=>{
-      try { await navigator.clipboard.writeText(d.shareUrl); toast('共享页链接已复制'); }
+      try { await navigator.clipboard.writeText(shareUrl); toast('共享页链接已复制'); }
       catch(e){ $('sharePageUrl').select(); toast('请手动复制（Ctrl+C）', true); }
     };
+    $('shareName').textContent = displayName;
+    $('shareDesc').textContent = '正在读取位置';
+    $('shareTime').textContent = '—';
+    $('shareAmapUrl').value = '';
+    shareState = {amapUrl:'', shareUrl, qrMode:'page'};
+    $('btnShareAmap').onclick = ()=>{ if (shareState.amapUrl) window.open(shareState.amapUrl, '_blank'); };
     document.querySelectorAll('#shareQrTabs .tab').forEach(t=>{
-      t.classList.toggle('active', t.dataset.qr === 'amap');
+      t.classList.toggle('active', t.dataset.qr === 'page');
       t.onclick = ()=>{
         document.querySelectorAll('#shareQrTabs .tab').forEach(x=> x.classList.remove('active'));
         t.classList.add('active');
@@ -1420,10 +1448,26 @@ async function openShareDialog(opt){
         renderShareQr();
       };
     });
+    openModal('modalShare');
+    renderShareQr();
+    let loc={};
+    try {
+      const shared=await api('/api/public/share/'+encodeURIComponent(created.data.uuid));
+      loc=((shared.data.targets||[])[0]||{}).location||{};
+    } catch(e){
+      loc={reason:'位置读取失败：'+e.message};
+    }
+    if(shareState.shareUrl!==shareUrl)return;
+    const d={shareUrl,amapUrl:loc.amapUrl||'',hasLocation:!!loc.hasLocation,location:loc};
+    $('shareName').textContent = displayName;
+    $('shareDesc').textContent = loc.locationDesc || (d.hasLocation ? '—' : (loc.reason || '暂无位置'));
+    $('shareTime').textContent = loc.time ? fmtShortTime(loc.time) : '—';
+    $('sharePageUrl').value = d.shareUrl || '';
+    $('shareAmapUrl').value = d.amapUrl || '';
+    shareState.amapUrl=d.amapUrl || '';
     if (!d.hasLocation){
       toast(loc.reason || '该目标暂无位置', true);
     }
-    openModal('modalShare');
     renderShareQr();
   } catch(e){
     toast('分享失败：' + e.message, true);
@@ -1432,7 +1476,14 @@ async function openShareDialog(opt){
 
 async function shareMemberLocation(m){
   if (!m || !m.openid){ toast('请先选择家庭成员', true); return; }
-  await openShareDialog({source:'vivo-family', id:m.openid, name:m.nickname});
+  const provider=m.provider||'vivo';
+  await openShareDialog({provider,accountId:m.accountId,source:provider+'-family',id:m.openid,name:m.nickname});
+}
+
+async function shareDeviceLocation(d){
+  if (!d || !d.emmcId){ toast('该设备暂时无法分享位置', true); return; }
+  const provider=d.provider||'vivo';
+  await openShareDialog({provider,accountId:d.accountId,source:provider+'-device',id:d.emmcId,name:d.deviceName||d.model||d.emmcId});
 }
 
 function renderShareQr(){
@@ -1465,7 +1516,7 @@ $('btnFamShare').onclick = ()=>{
 $('btnDevShare').onclick = ()=>{
   const d = state.current;
   if (!d){ toast('请先选择设备', true); return; }
-  openShareDialog({source:'vivo-device', id:d.emmcId, name:d.deviceName || d.model || d.emmcId});
+  shareDeviceLocation(d);
 };
 
 $('btnFamTrack').onclick = async ()=>{
@@ -1522,7 +1573,7 @@ $('btnFamRemove').onclick = async ()=>{
 };
 
 document.querySelectorAll('.sidetabs .stab').forEach(b=>{
-  b.onclick = ()=> switchSide(b.dataset.side);
+  b.onclick = ()=> navigateMainView(b.dataset.side);
 });
 
 
@@ -1541,8 +1592,8 @@ function applyDeviceCapabilities(d){
   const otherVivo = d && d.provider==='vivo' && d.accountId && d.accountId!==state.activeAccountId;
   $('btnLocate').style.display='';
   $('btnStatus').style.display='';
-  $('btnDevShare').style.display=isXiaomi||otherVivo?'none':'';
-  document.querySelector('#detailSegs [data-seg="cmd"]').style.display=(isXiaomi && d.ringComponentId==null)||otherVivo?'none':'';
+  $('btnDevShare').style.display='';
+  document.querySelector('#detailSegs [data-seg="cmd"]').style.display='';
   document.querySelector('#detailSegs [data-seg="hist"]').style.display=isXiaomi||otherVivo?'none':'';
   if (isXiaomi || otherVivo) setSeg('info');
   applyPaneVisibility();
@@ -1567,6 +1618,7 @@ function applyDeviceCapabilities(d){
     document.querySelectorAll('.cmds button').forEach(b=>b.style.display='none');
     if(isXiaomi && d.ringComponentId!=null)show('2',true);
   } else show('2',true);
+  $('btnDevShare').style.display='';
   document.querySelectorAll('.cmd-label,.cmds.danger-group,.panels .card[data-seg="cmd"] > .mini').forEach(el=>el.style.display=isXiaomi||otherVivo?'none':'');
 
   // 轨迹：穿戴也能看，但官方走「基础前缀 + IoT 参数」而不是 /iot/positionTrack
@@ -1794,7 +1846,7 @@ async function loadHistoryPage(reset){
 /* ------------------------------------------------------------------ *
  * 指令
  * ------------------------------------------------------------------ */
-document.querySelectorAll('.cmds button').forEach(b=>{
+document.querySelectorAll('.cmds button[data-cmd]').forEach(b=>{
   b.onclick = ()=> handleCommand(b.dataset.cmd);
 });
 
@@ -1812,9 +1864,31 @@ function resetAuth(){
   state.auth.pending = null;
 }
 
-async function handleCommand(kind){
-  const d = state.current;
+async function handleCommand(kind, ringConfirmed=false, selectedDevice=null){
+  const d = selectedDevice || state.current;
   if (!d){ toast('请先选择设备', true); return; }
+  if(kind==='2' && !ringConfirmed){
+    const button=$('btnRingConfirm');
+    const openedAt=performance.now();
+    $('ringTip').textContent='确定让「'+(d.deviceName||d.model||'该设备')+'」响铃吗？';
+    button.disabled=true;
+    button.textContent='确认响铃（1秒）';
+    const confirmRing=()=>{
+      if(performance.now()-openedAt<1000)return;
+      button.disabled=true;
+      closeModal('modalRing');
+      handleCommand('2',true,d);
+    };
+    button.onclick=confirmRing;
+    openModal('modalRing');
+    setTimeout(()=>{
+      if(button.onclick===confirmRing && $('modalRing').classList.contains('show')){
+        button.disabled=false;
+        button.textContent='确认响铃';
+      }
+    },1000);
+    return;
+  }
   if(['xiaomi','huawei'].includes(d.provider)){
     if(kind!=='2' || d.ringComponentId==null){toast('该设备不支持此操作',true);return;}
     const button=document.querySelector('.cmds button[data-cmd="2"]');
@@ -2224,10 +2298,10 @@ document.querySelectorAll('#shareSegs [data-stab-btn]').forEach(b=> b.onclick = 
 
 initMap();
 applyPaneVisibility();
-let startView = 'devices';
-try{ startView = sessionStorage.getItem('mainView') || 'devices'; }catch(_){}
-if (!['devices','family','share','settings'].includes(startView)) startView = 'devices';
-setMainView(startView);          // 刷新后直接展示导航条上对应的页面（移动端为列表页）
+if(!mainViews.includes(window.location.hash.slice(1))){
+  history.replaceState(history.state,'',window.location.pathname+window.location.search+'#devices');
+}
+applyHashView();
 refreshStatus();
 </script>
 </body>
